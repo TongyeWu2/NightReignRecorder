@@ -13,8 +13,11 @@ public sealed partial class MainForm
     ReviewPromptForm? prompt;
     readonly Dictionary<string, PeerTelemetry> telemetry = [];
     readonly Dictionary<string, DateTime> remindAfter = [];
-    bool overlayPreview, telemetryBusy, syncing, reviewing, archiveRecovered, syncRequested;
-    DateTime lastTelemetry, lastPromptCheck, lastDocumentRead;
+    bool overlayPreview, telemetryBusy, syncing, reviewing, archiveRecovered, startupSyncRequested;
+    string? queuedSyncTrigger;
+    DateTime lastTelemetry, lastPromptCheck;
+    DateTime automaticSyncNotBefore;
+    bool tencentAccessLimited;
     DateTime? startupDocumentReadUtc;
     readonly string syncRunId = Guid.NewGuid().ToString("N");
     int gamePid;
@@ -24,7 +27,7 @@ public sealed partial class MainForm
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(data).ToUpperInvariant())))[..16], "tencent-credentials.bin");
     void InitializeArchive()
     {
-        config.Tencent ??= new(); config.Tencent.ReadOnly = !config.Tencent.UploadReviews;
+        config.Tencent ??= new(); if(config.Tencent.ApplyEventDrivenPolicy())SaveConfig(); config.Tencent.ReadOnly = !config.Tencent.UploadReviews;
         archive = new(Path.Combine(data, "encounters.json")); archive.RemoveLegacyExcelSources(); rounds = new(archive); overlay = new();
         overlay.SetClickThrough(config.OverlayClickThrough);
         overlay.SetBackgroundOpacity(config.OverlayBackgroundOpacity);
@@ -34,21 +37,28 @@ public sealed partial class MainForm
         overlay.Location = location;
         overlay.PositionSaved += point => { config.OverlayX = point.X; config.OverlayY = point.Y; SaveConfig(); };
     }
-    void AddArchiveButtons(FlowLayoutPanel panel)
-    {
-        Add(panel, "悬浮窗预览/隐藏", ToggleOverlayPreview); Add(panel, "悬浮窗鼠标穿透", ToggleOverlayInput);
-        Add(panel, "悬浮窗透明度", ChangeOverlayOpacity);
-        Add(panel, "本局结束/评价", FinishAndReview); Add(panel, "评价与历史", OpenHistory);
-        Add(panel, "腾讯文档同步", OpenTencent);
-        Add(panel, "开启Steam日志", EnableSteamLog);
-        Add(panel, "导出评价CSV", ExportReviews);
-        Add(panel, "赛后询问开关", () => { config.AskForReviews = !config.AskForReviews; SaveConfig(); Notify(config.AskForReviews ? "已开启赛后评价提醒。" : "已关闭弹出提醒；待评价仍保留在历史中。"); });
-    }
     void StartArchiveFeatures()
     {
         if (Environment.GetCommandLineArgs().Contains("--tencent-settings")) BeginInvoke((Action)OpenTencent);
-        if (config.Tencent.RefreshOnStart && config.Tencent.DocumentUrl.Length > 0) _ = AutoSyncReviews("startup");
+        if (!startupSyncRequested && config.Tencent.RefreshOnStart && config.Tencent.DocumentUrl.Length > 0) { startupSyncRequested=true; _ = AutoSyncReviews("startup"); }
     }
+    void EnsureSteamLogging()
+    {
+        if(!config.EnableSteamIpcOnStart || DateTime.UtcNow-lastSteamLogCheck<TimeSpan.FromSeconds(5))return;
+        lastSteamLogCheck=DateTime.UtcNow;
+        foreach(var process in Process.GetProcessesByName("steam"))
+        {
+            using(process)
+            {
+                string identity=process.Id.ToString();
+                try{identity+="-"+process.StartTime.ToUniversalTime().Ticks;}catch(System.ComponentModel.Win32Exception){}
+                if(identity!=steamLogIdentity){steamLogIdentity=identity;EnableSteamLog();}
+                return;
+            }
+        }
+        steamLogIdentity="";
+    }
+
     void EnableSteamLog()
     {
         try
@@ -57,7 +67,7 @@ public sealed partial class MainForm
             if (!File.Exists(steam)) throw new FileNotFoundException("找不到 Steam，请在设置中修改 Steam 目录。");
             using var process = Process.Start(new ProcessStartInfo(steam)
             {
-                Arguments = "+log_ipc \"BeginAuthSession,EndAuthSession,LeaveLobby,SendClanChatMessage\"",
+                Arguments = "+log_ipc \"BeginAuthSession,EndAuthSession,LeaveLobby,SendClanChatMessage,GetServerRealTime\"",
                 WorkingDirectory = config.SteamPath, UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
             });
         }
@@ -66,7 +76,7 @@ public sealed partial class MainForm
     PeerHistory HistoryFor(string id, string key) => archive.History(id, key, names.GetValueOrDefault(id) ?? profiles.CachedName(id) ?? "");
     string[] BuildPeerRow(string id)
     {
-        var history = HistoryFor(id, ArchiveKey(snapshot)); var metrics = CurrentTelemetry(id);
+        var history = HistoryFor(id, ArchiveKey(snapshot)); var metrics = EffectiveTelemetry(id);
         double? hours = metrics?.Hours ?? history.Local?.Hours;
         return [DisplayName(id), id, SteamIds.Url(id), blacklist.Contains(id) ? "是" : "否", archive.Find(ArchiveKey(snapshot))?.ReviewState == "pending" ? "是" : "否", PeerPresentation.EncounterText(history),
             PeerPresentation.Evaluation(history),
@@ -91,7 +101,7 @@ public sealed partial class MainForm
         var s = snapshot; var ids = s.Ids.Where(id => id != selfId).ToArray(); var now = DateTime.UtcNow;
         var eligible = ids.Where(id => !blacklist.Contains(id)).Select(id =>
         {
-            var metrics = CurrentTelemetry(id); return new EncounterPlayer(id, DisplayName(id), metrics?.PingMs, metrics?.Hours);
+            var metrics = EffectiveTelemetry(id); return new EncounterPlayer(id, DisplayName(id), metrics?.PingMs, metrics?.Hours);
         }).ToArray();
         var historySnapshot = s with { Key = ArchiveKey(s), Ready = s.Ready && s.Ids.Length <= 2 };
         if (!archiveRecovered && (historySnapshot.Ready || !gameRunning))
@@ -99,34 +109,25 @@ public sealed partial class MainForm
         var ended = rounds.Observe(historySnapshot, gameRunning, eligible, now);
         if (ended.Count > 0 && !smoke) Notify($"联机已结束，有 {archive.PendingCount} 局等待评价。");
         if (gameRunning && !telemetryBusy && now - lastTelemetry > TimeSpan.FromSeconds(5) && ids.Length > 0 && !smoke) _ = RefreshTelemetry(ids);
-        var peers = ids.Select(id => new OverlayPeer(id, DisplayName(id), HistoryFor(id, ArchiveKey(s)), CurrentTelemetry(id), blacklist.Contains(id))).ToArray();
+        var peers = ids.Select(id => new OverlayPeer(id, DisplayName(id), HistoryFor(id, ArchiveKey(s)), EffectiveTelemetry(id), blacklist.Contains(id), PublicFor(id), archive.Find(ArchiveKey(s))?.ReviewState ?? "")).ToArray();
         if (peers.Length == 0 && archive.NextPending() is { } last)
-            peers = last.Players.Select(p => new OverlayPeer(p.SteamId, p.Name, archive.History(p.SteamId, last.Key, p.Name), null, blacklist.Contains(p.SteamId))).ToArray();
+            peers = last.Players.Select(p => new OverlayPeer(p.SteamId, p.Name, archive.History(p.SteamId, last.Key, p.Name), null, blacklist.Contains(p.SteamId), PublicFor(p.SteamId), last.ReviewState)).ToArray();
+        if (ids.Length > 0 && !smoke && !publicReading) _ = RefreshPublicProfiles(ids);
         overlay.UpdatePeers(peers, ids.Length > 0 ? "进行中对局" : "最近一局 · 等待评价", archive.PendingCount);
         bool visible = overlayPreview || config.OverlayEnabled && gameRunning && OverlayForm.GameIsForeground(gamePid) && peers.Length > 0;
         if (visible && !overlay.Visible) overlay.Show(); else if (!visible && overlay.Visible) overlay.Hide();
         if (!smoke) PromptNextReview();
-        if (!smoke && config.Tencent.AutoSync && !syncing && config.Tencent.DocumentUrl != "" && DateTime.UtcNow - lastDocumentRead > TimeSpan.FromSeconds(Math.Clamp(config.Tencent.RefreshSeconds, 30, 3600)) && File.Exists(SecretFile)) _ = AutoSyncReviews();
+        RefreshDashboard(); WriteRuntimeEvidence(gameRunning);
+        // Tencent has no periodic poll. Only startup, review-save and explicit manual actions call it.
     }
     async Task RefreshTelemetry(string[] ids)
     {
         telemetryBusy = true; lastTelemetry = DateTime.UtcNow;
         try
         {
-            string currentSelf = selfId, toolPath = config.ToolPath;
-            var read = await Task.Run(() =>
-            {
-                var values = P2PTelemetryAdapter.Read(ids);
-                if (exiting) return values;
-                var friends = SteamFriendQuery.Read(toolPath, currentSelf, ids);
-                foreach (string id in ids)
-                {
-                    var metrics = values.GetValueOrDefault(id) ?? new PeerTelemetry(id, ReadUtc: DateTime.UtcNow);
-                    values[id] = metrics with { IsFriend = friends.GetValueOrDefault(id), ReadUtc = DateTime.UtcNow };
-                }
-                return values;
-            });
-            if (exiting || currentSelf != selfId) return; telemetry.Clear(); foreach (var pair in read) telemetry[pair.Key] = pair.Value;
+            var read = builtinP2P.Read(ids);
+            await Task.CompletedTask;
+            if (exiting) return; telemetry.Clear(); foreach (var pair in read) telemetry[pair.Key] = pair.Value;
             UpdateGrid();
         }
         catch (Exception ex) { if (!exiting) Log(ex); }
@@ -145,7 +146,7 @@ public sealed partial class MainForm
         if (prompt != null) return;
         prompt = new(encounter);
         prompt.ReviewRequested += () => EditReview(encounter);
-        prompt.SkipRequested += () => { try { archive.Skip(encounter.Id); } catch (Exception ex) { Notify(ex.Message); } };
+        prompt.SkipRequested += () => SkipEncounter(encounter);
         prompt.FormClosed += (_, _) => { remindAfter[encounter.Id] = DateTime.UtcNow.AddMinutes(5); prompt = null; };
         prompt.Show();
     }
@@ -155,25 +156,40 @@ public sealed partial class MainForm
         if (e == null) { Notify("没有可评价的对局。进入联机后会自动建立本机对局档案。"); return; }
         EditReview(e);
     }
+    void SkipEncounter(Encounter encounter)
+    {
+        try { archive.Skip(encounter.Id); UpdateGrid(); RefreshDashboard(); overlay.UpdatePeers(DashboardPeers(), archive.Find(ArchiveKey(snapshot))?.ReviewState == "skipped" ? "本局已跳过" : snapshot.Ids.Length > 0 ? "进行中对局" : "最近一局 · 等待评价", archive.PendingCount); shellPreview?.Invalidate(); Notify($"已跳过本局，本局 {encounter.Players.Count} 位队友不计入一起游玩次数。"); }
+        catch (Exception ex) { Log(ex); Notify("跳过未保存：" + ex.Message); }
+    }
+    ReviewForm? activeReview;
     void EditReview(Encounter encounter)
     {
-        if (reviewing) return; reviewing = true;
+        if (applyingUpdate) return;
+        if (reviewing) { if (!smoke) activeReview?.RequestUserForeground(); return; } reviewing = true;
         try
         {
-            using var form = new ReviewForm(encounter, archive, config.Tencent.AuthorName);
-            if (form.ShowDialog(this) != DialogResult.OK) return;
+            using var form = new ReviewForm(encounter, archive, config.Tencent.AuthorName, publicInfo);
+            activeReview = form;
+            if (!smoke) form.RequestUserForeground();
+            void UpdateProfile(SteamGameProfile value) => form.UpdateProfile(value);
+            PublicProfileRead += UpdateProfile;
+            DialogResult outcome;
+            try { _ = RefreshPublicProfiles(encounter.Players.Select(p => p.SteamId).ToArray()); outcome = form.ShowDialog(this); }
+            finally { PublicProfileRead -= UpdateProfile; }
+            if (outcome == DialogResult.Ignore) { SkipEncounter(encounter); return; }
+            if (outcome != DialogResult.OK) return;
             archive.SaveReviews(encounter.Id, form.Reviews, config.Tencent.UploadReviews && config.Tencent.DocumentUrl.Length > 0 ? config.Tencent.DocumentUrl : null); UpdateGrid(); Notify(config.Tencent.UploadReviews ? "评价已保存到本机，正在同步腾讯文档。" : "评价已保存到本机。");
             if (config.Tencent.UploadReviews) _ = AutoSyncReviews();
         }
         catch (Exception ex) { Log(ex); Notify("评价未保存：" + ex.Message); }
-        finally { reviewing = false; }
+        finally { activeReview = null; reviewing = false; }
     }
-    async Task AutoSyncReviews(string trigger = "background") { try { Notify(await SyncShared(trigger)); } catch (OperationCanceledException) when (exiting) { } catch (Exception ex) { Log(ex); Notify("腾讯同步未完成，本机评价已保留：" + ex.Message); } }
-    void OpenHistory() { using var f = new HistoryForm(archive); f.ReviewRequested += EditReview; f.ShowDialog(this); UpdateGrid(); }
+    async Task AutoSyncReviews(string trigger = "review-saved") { try { Notify(await SyncShared(trigger)); } catch (OperationCanceledException) when (exiting) { } catch (Exception ex) { Log(ex); Notify("腾讯同步未完成，本机评价已保留：" + ex.Message); } }
+    void OpenHistory() { using var f = new HistoryForm(archive); UiTheme.Apply(f); f.ReviewRequested += EditReview; f.ShowDialog(this); UpdateGrid(); }
     void ToggleOverlayPreview()
     {
         overlayPreview = !overlayPreview;
-        if (overlayPreview) { overlay.UpdatePeers(snapshot.Ids.Select(id => new OverlayPeer(id, DisplayName(id), HistoryFor(id, ArchiveKey(snapshot)), CurrentTelemetry(id), blacklist.Contains(id))).ToArray(), "队友悬浮窗 · 预览", archive.PendingCount); overlay.Show(); }
+        if (overlayPreview) { overlay.UpdatePeers(DashboardPeers(), "队友悬浮窗 · 预览", archive.PendingCount); overlay.Show(); }
         else overlay.Hide();
     }
     void ChangeOverlayOpacity()
@@ -186,6 +202,7 @@ public sealed partial class MainForm
         var save = new Button { Text = "保存", DialogResult = DialogResult.OK, Location = new Point(235, 115), Size = new Size(88, 32) };
         var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Location = new Point(330, 115), Size = new Size(88, 32) };
         form.Controls.AddRange([label, slider, save, cancel]); form.AcceptButton = save; form.CancelButton = cancel; Refresh();
+        UiTheme.Apply(form);
         if (form.ShowDialog(this) == DialogResult.OK) { config.OverlayBackgroundOpacity = 1 - slider.Value / 100d; SaveConfig(); }
         else overlay.SetBackgroundOpacity(config.OverlayBackgroundOpacity);
     }
@@ -197,87 +214,71 @@ public sealed partial class MainForm
     }
     void OpenTencent()
     {
-        try { using var f = new TencentForm(config, SecretFile, SaveConfig, SyncShared, () => $"已允许重试 {archive.ConfirmTencentRetry(config.Tencent.DocumentUrl)} 条待确认评价。"); f.ShowDialog(this); } catch (Exception ex) { Notify("腾讯文档配置未打开：" + ex.Message); }
+        try { using var f = new TencentForm(config, SecretFile, SaveConfig, SyncShared, () => $"已允许重试 {archive.ConfirmTencentRetry(config.Tencent.DocumentUrl)} 条待确认评价。"); UiTheme.Apply(f); f.ShowDialog(this); } catch (Exception ex) { Notify("腾讯文档配置未打开：" + ex.Message); }
     }
     Task<string> SyncShared() => SyncShared("manual");
     async Task<string> SyncShared(string trigger)
     {
-        if (syncing) { syncRequested = true; return "正在同步，新评价已排队。"; }
-        syncing = true;
-        DateTime syncStarted = DateTime.UtcNow;
-        TencentReadResult? observed = null;
-        string targetKey = "", syncError = "";
-        int sent = 0; bool succeeded = false;
+        if(trigger!="manual" && DateTime.UtcNow<automaticSyncNotBefore)
+            return $"腾讯接口暂受限，评价已保存到本机；{automaticSyncNotBefore.ToLocalTime():HH:mm} 后可再次同步。";
+        if(syncing)
+        {
+            queuedSyncTrigger=queuedSyncTrigger=="manual" || trigger=="manual" ? "manual" : "review-saved";
+            return "正在同步，新评价已排队。";
+        }
+        syncing=true;UpdateShellStatus();
+        DateTime syncStarted=DateTime.UtcNow;TencentReadResult? observed=null;
+        string targetKey="",syncError="";int sent=0;bool succeeded=false;
         try
         {
-            var settings = new TencentSettings
+            var settings=new TencentSettings
             {
-                DocumentUrl = config.Tencent.DocumentUrl, FileId = config.Tencent.FileId, AuthorName = config.Tencent.AuthorName,
-                UploadReviews = config.Tencent.UploadReviews, RefreshSeconds = config.Tencent.RefreshSeconds, ReviewLayout = config.Tencent.ReviewLayout
+                DocumentUrl=config.Tencent.DocumentUrl,FileId=config.Tencent.FileId,AuthorName=config.Tencent.AuthorName,
+                UploadReviews=config.Tencent.UploadReviews,ReviewLayout=config.Tencent.ReviewLayout
             };
-            string target = TencentMcpClient.DocumentKey(settings.DocumentUrl); targetKey = target;
-            var credentials = SecretStore.Load(SecretFile) ?? throw new InvalidOperationException("本机尚未授权；请打开“腾讯文档同步”，点击“浏览器授权”。待上传评价已保留。");
-            TencentReadResult read; int uncertain = 0;
-            if (credentials.PersonalToken.Length != 0)
-            {
-                using var client = new TencentMcpClient(settings, credentials);
-                read = await client.Read(stop.Token);
-                observed = read;
-                if (trigger == "startup" && read.MissingSheets.Length == 0 && read.ReadSheets.Length == 3) startupDocumentReadUtc = DateTime.UtcNow;
-                if (exiting) return "程序已退出，本机评价已保留。";
-                archive.ReplaceDocumentEntries(read.Entries);
-                if (settings.UploadReviews)
-                {
-                    foreach (var item in archive.TencentQueue(settings.DocumentUrl).Take(20))
-                    {
-                        stop.Token.ThrowIfCancellationRequested();
-                        try
-                        {
-                            var receipt = await client.Append(item.Review, item.State == "uncertain", () => archive.BeginTencentUpload(target, item.Review.Id), stop.Token,
-                                item.Plan, plan => archive.BeginTencentUpload(target, item.Review.Id, plan), archive.TencentRoundSequence(target, item.Review.MatchId));
-                            archive.CompleteTencentUpload(target, item.Review.Id, receipt.Row); sent++;
-                        }
-                        catch (TencentUploadUncertainException ex)
-                        {
-                            archive.TencentUploadError(target, item.Review.Id, ex.Message); uncertain++; break;
-                        }
-                    }
-                }
-                if (sent > 0) read = await client.Read(stop.Token);
-            }
-            else
-            {
-                using var client = new TencentReadOnlyClient(settings, credentials); read = await client.Read(stop.Token);
-                if (settings.UploadReviews) throw new InvalidOperationException("旧版 API 授权仅可读取。请在“腾讯文档同步”完成新的浏览器授权，以追加评价。");
-            }
-            if (exiting) return "程序已退出，本机评价已保留。";
-            int count = archive.ReplaceDocumentEntries(read.Entries); observed = read; UpdateGrid(); UpdateInfo();
-            succeeded = true;
-            int pending = archive.TencentQueue(settings.DocumentUrl).Length;
-            return $"腾讯同步完成：读取 {read.ReadSheets.Length} 张指定表、{count} 条玩家资料；已追加/核实 {sent} 条评价，待同步 {pending} 条。" +
-                (uncertain > 0 ? $" 其中 {uncertain} 条需核实上传结果。" : "") +
-                (read.MissingSheets.Length > 0 ? " 未找到：" + string.Join("、", read.MissingSheets) : "");
+            targetKey=TencentMcpClient.DocumentKey(settings.DocumentUrl);
+            var credentials=SecretStore.Load(SecretFile)??throw new InvalidOperationException("本机尚未授权；请打开“腾讯文档同步”完成浏览器授权。待上传评价已保留。");
+            var mode=trigger=="startup"?TencentSyncMode.Startup:trigger=="manual"?TencentSyncMode.Manual:TencentSyncMode.ReviewSaved;
+            var result=await TencentSyncCoordinator.Run(mode,settings,credentials,archive,stop.Token);
+            observed=result.Read;sent=result.Uploaded;
+            if(trigger=="startup" && observed?.MissingSheets.Length==0 && observed.ReadSheets.Length==3)startupDocumentReadUtc=DateTime.UtcNow;
+            if(exiting)return "程序已退出，本机评价已保留。";
+            UpdateGrid();UpdateInfo();succeeded=true;
+            automaticSyncNotBefore=DateTime.MinValue;tencentAccessLimited=false;
+            string message=observed==null
+                ? $"腾讯上传完成：已追加/核实 {sent} 条评价，待同步 {result.Pending} 条。"
+                : $"腾讯同步完成：读取 {observed.ReadSheets.Length} 张指定表、{observed.Entries.Length} 条玩家资料；已追加/核实 {sent} 条评价，待同步 {result.Pending} 条。";
+            if(result.Uncertain>0)message+=$" 其中 {result.Uncertain} 条需核实上传结果。";
+            if(observed?.MissingSheets.Length>0)message+=" 未找到："+string.Join("、",observed.MissingSheets);
+            return message;
         }
-        catch (Exception ex) { syncError = ex.Message; throw; }
+        catch(TencentServiceException ex)
+        {
+            syncError=ex.Message;tencentAccessLimited=ex.AccessLimited;
+            automaticSyncNotBefore=DateTime.UtcNow+ex.AutomaticRetryDelay;throw;
+        }
+        catch(Exception ex){syncError=ex.Message;throw;}
         finally
         {
             try
             {
-                var queue = archive.Snapshot.TencentUploads.Where(u => u.TargetKey == targetKey && u.State is "pending" or "uncertain").ToArray();
-                JsonStore.Write(Path.Combine(data, "tencent-sync-status.json"), new
+                var queue=archive.Snapshot.TencentUploads.Where(u=>u.TargetKey==targetKey && u.State is "pending" or "uncertain").ToArray();
+                JsonStore.Write(Path.Combine(data,"tencent-sync-status.json"),new
                 {
-                    RunId = syncRunId, ProcessId = Environment.ProcessId, Trigger = trigger,
-                    StartedUtc = syncStarted, CompletedUtc = DateTime.UtcNow, StartupReadUtc = startupDocumentReadUtc,
-                    State = succeeded ? queue.Any(u => u.State == "uncertain") ? "needs-review" : "ok" : "error",
-                    TargetKey = targetKey, ReadSheets = observed?.ReadSheets ?? [], MissingSheets = observed?.MissingSheets ?? [],
-                    CachedEntries = observed?.Entries.Length ?? 0, Uploaded = sent, Pending = queue.Length,
-                    Uncertain = queue.Count(u => u.State == "uncertain"), Error = syncError
+                    RunId=syncRunId,ProcessId=Environment.ProcessId,Trigger=trigger,
+                    StartedUtc=syncStarted,CompletedUtc=DateTime.UtcNow,StartupReadUtc=startupDocumentReadUtc,
+                    State=succeeded?queue.Any(u=>u.State=="uncertain")?"needs-review":"ok":"error",
+                    TargetKey=targetKey,ReadSheets=observed?.ReadSheets??[],MissingSheets=observed?.MissingSheets??[],
+                    CachedEntries=archive.Snapshot.DocumentEntries.Count,Uploaded=sent,Pending=queue.Length,
+                    Uncertain=queue.Count(u=>u.State=="uncertain"),Error=syncError,
+                    AccessLimited=tencentAccessLimited,RetryAllowedAfterUtc=automaticSyncNotBefore>DateTime.UtcNow?(DateTime?)automaticSyncNotBefore:null,
+                    PeriodicRefreshEnabled=false
                 });
             }
-            catch (Exception statusError) { Log(statusError); }
-            lastDocumentRead = DateTime.UtcNow; syncing = false;
-            if (!exiting) UpdateInfo();
-            if (syncRequested && !exiting) { syncRequested = false; _ = AutoSyncReviews(); }
+            catch(Exception statusError){Log(statusError);}
+            lastTencentSucceeded=succeeded && (observed==null || observed.MissingSheets.Length==0);
+            syncing=false;if(!exiting)UpdateInfo();
+            if(queuedSyncTrigger is {} queued && !exiting){queuedSyncTrigger=null;_ = AutoSyncReviews(queued);}
         }
     }
     void ExportReviews()
@@ -289,11 +290,11 @@ public sealed partial class MainForm
     void CloseArchiveWindows() { prompt?.Close(); overlay.Close(); }
     void SmokeArchive(string a, string b)
     {
-        SmokeTelemetryParsing();
+        SmokeTelemetryParsing();SmokeBuiltinProtocol();
         var encounter = archive.Observe("smoke-round", [new(a, "示例队友A", 45, 123.5), new(b, "示例队友B")], DateTime.UtcNow);
         archive.Finish("smoke-round", DateTime.UtcNow, "测试结束");
         if (archive.PendingCount != 1) throw new Exception("赛后待评价未保存");
-        using var review = new ReviewForm(archive.NextPending()!, archive, "测试作者");
+        using var review = new ReviewForm(archive.NextPending()!, archive, "测试作者", publicInfo);
         using var cloud = new TencentForm(config, SecretFile, SaveConfig, () => Task.FromResult("离线测试"));
         using var history = new HistoryForm(archive);
         using var toast = new ReviewPromptForm(archive.NextPending()!);
@@ -318,7 +319,7 @@ public sealed partial class MainForm
                 new("sample-community", a, "示例", "社区详情不展开", "社区被挂的人", "https://docs.qq.com/sheet/DEMO", 3)
             ]
         };
-        overlay.UpdatePeers([new(a, "示例队友A", taggedHistory, new(a, 45, 123.5, IsFriend: true), false), new(b, "示例队友B", new(1,null,null), null, false)], "进行中对局", 1);
+        overlay.UpdatePeers([new(a, "示例队友A", taggedHistory, new(a, 45, 123.5, IsFriend: true), false, PublicFor(a)), new(b, "示例队友B", new(1,null,null), null, false, PublicFor(b))], "进行中对局", 1);
         using (var pixels = overlay.RenderPreview())
         {
             if (pixels.GetPixel(20, 45).A > 160 || pixels.GetPixel(2, 2).A > 140) throw new Exception("悬浮窗背景未单独变透明");

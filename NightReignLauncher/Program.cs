@@ -15,6 +15,7 @@ internal static class Program
     static int Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        if(args.Length==2 && args[0]=="--apply-update"){try{Application.Run(new UpdateProgressForm(args[1]));return Environment.ExitCode;}catch(Exception ex){MessageBox.Show(ex.Message,"软件更新");return 1;}}
         string? checkOutput = null;
         var recorder = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "NightReignRecorder", "NightReignRecorder.exe"));
         var config = Path.Combine(Path.GetDirectoryName(recorder)!, "config.json");
@@ -32,7 +33,7 @@ internal static class Program
                 var shortcutArgs = recorderShortcut ? "--tools-only" : args.Length == 3 ? "--check \"" + Path.GetFullPath(args[2]) + "\"" : "";
                 WindowsShortcut.Create(args[1], target, shortcutArgs,
                     Path.Combine(steamDirectory, "steamapps", "common", "ELDEN RING NIGHTREIGN", "Game", "nightreign.exe"),
-                    recorderShortcut ? "启动队友记录和 SteamP2PInfo" : "启动队友记录、SteamP2PInfo 和黑夜君临");
+                    recorderShortcut ? "启动内置延迟检测的队友记录工具" : "启动队友记录和黑夜君临");
                 return 0;
             }
             bool toolsOnly = false;
@@ -50,7 +51,7 @@ internal static class Program
                 if (json.RootElement.TryGetProperty("SteamPath", out var steamPath) && !string.IsNullOrWhiteSpace(steamPath.GetString())) steamDirectory = steamPath.GetString()!;
             }
             var plan = new LaunchPlan(recorder, tool, Path.Combine(steamDirectory, "steam.exe"), GameAppId,
-                !Running("NightReignRecorder"), File.Exists(tool) && !Running(Path.GetFileNameWithoutExtension(tool)),
+                !Running("NightReignRecorder"), false,
                 !toolsOnly && !Running("nightreign"), toolsOnly, !IsAdministrator());
             foreach (var path in toolsOnly ? new[] { plan.Recorder } : new[] { plan.Recorder, plan.Steam })
                 if (!File.Exists(path)) throw new FileNotFoundException("找不到启动文件，请检查程序位置：", path);
@@ -60,7 +61,7 @@ internal static class Program
                 File.WriteAllText(checkOutput, JsonSerializer.Serialize(plan, new JsonSerializerOptions { WriteIndented = true }));
                 return 0;
             }
-            if (!File.Exists(plan.Tool)) throw new FileNotFoundException("找不到 SteamP2PInfo，请在记录工具设置中修改路径：", plan.Tool);
+
 
             if (plan.ElevationRequired)
             {
@@ -88,16 +89,6 @@ internal static class Program
                 });
                 WaitForProcess("NightReignRecorder", 5000);
             }, "队友记录工具", errors);
-            RunStep(() =>
-            {
-                if (!plan.StartTool) return;
-                // Direct creation inherits this already elevated token: no second UAC prompt.
-                using var process = Process.Start(new ProcessStartInfo(plan.Tool)
-                {
-                    UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(plan.Tool)!
-                });
-                WaitForProcess(Path.GetFileNameWithoutExtension(plan.Tool), 10000);
-            }, "SteamP2PInfo", errors);
             RunStep(() =>
             {
                 if (!plan.StartGame) return;

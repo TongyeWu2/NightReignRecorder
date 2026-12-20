@@ -24,3 +24,5 @@ NightReignRecorder.Core/Recorder.cs
 scripts/Verify-Excel.ps1
 scripts/Install-V23.ps1
 更新腾讯同步.cmd
+**/runtime-status.json
+安装新版并启动.cmd

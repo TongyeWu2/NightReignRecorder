@@ -4,28 +4,81 @@ Windows 11 x64 队友悬浮窗工具。再次遇到队友时查看历史评价�
 
 ![示例悬浮窗：合并评价、彩色成分和被挂标签](docs/images/overlay.png)
 
-## 下载和启动
+## 下载与安装（Windows 11 x64）
 
-1. 从 [Releases](https://github.com/TongyeWu2/NightReignRecorder/releases) 下载 `NightReignRecorder-V2.5.0-Windows-x64.zip`，完整解压到有写入权限的目录。发布包自带 .NET 运行时。
-2. 单独下载 [SteamP2PInfo Nightreign 中文版](https://github.com/HiKi74/SteamP2PInfo-Nightreign-Edition-EN-ZH-/releases/tag/nightreign)。本项目不修改或捆绑它的 EXE。
-3. 先运行 `NightReignRecorder/NightReignRecorder.exe`，在「设置」中确认 Steam 和 SteamP2PInfo 路径。默认在当前用户桌面的 `NightReign/SteamP2PInfo` 中寻找 P2P 工具。
-4. 运行根目录的 `Create-Desktop-Shortcuts.cmd`，生成两个桌面入口：
-   - **黑夜君临队友记录**：启动记录工具和 P2P。
-   - **黑夜君临一键启动**：启动记录工具、P2P 和游戏。
-5. 使用启动器时确认一次 Windows 管理员提示，让两个工具具有相同权限。P2P 中点击「附加游戏」；游戏使用无边框或窗口模式。
+发布包自带 .NET 运行时，无需安装 Python、.NET SDK 或独立 SteamP2PInfo。需要本机已安装 Steam 和《艾尔登法环：黑夜君临》。
 
-关闭主窗口会隐藏到系统托盘。双击托盘图标恢复，使用「退出程序」彻底退出。首次使用腾讯文档时需要你自己的文档权限与本机授权。
+1. 打开 [最新 Release](https://github.com/TongyeWu2/NightReignRecorder/releases/latest)，在 **Assets** 下载 **NightReignRecorder-V2.8.0-Windows-x64.zip**。以后下载对应新版 Windows x64 ZIP；GitHub 的 “Source code” 是源码，不能直接双击运行。
+2. **完整解压**到固定、有写入权限的目录，例如 `D:\Apps\NightReignRecorder\`。不要在压缩包内直接运行，也不要只取出一个 EXE。
+3. 解压后以下两个程序文件夹必须放在一起：
+
+~~~text
+NightReignRecorder/
+  NightReignRecorder.exe
+  其他 DLL、运行库和 notices/
+NightReignLauncher/
+  NightReignLauncher.exe
+  其他 DLL 和运行库
+Create-Desktop-Shortcuts.cmd
+Install-Shortcuts.ps1
+README.md
+LICENSE
+docs/
+~~~
+
+4. 双击根目录的 **Create-Desktop-Shortcuts.cmd**，创建桌面入口：
+
+   | 入口 | 用途 |
+   | --- | --- |
+   | 黑夜君临队友记录 | 启动记录工具，自动等待并连接游戏 |
+   | 黑夜君临一键启动 | 启动记录工具和游戏，已运行的游戏不会重启 |
+
+5. 从桌面入口启动，确认 Windows 管理员提示，供内置 ETW 延迟监听使用。双击托盘图标打开主窗口，在「设置」确认 **Steam 目录**。其他磁盘的 Steam 游戏库会自动识别。
+6. 通过 Steam 正常启动游戏，使用无边框或窗口模式并进入联机。工具自动连接，无需打开 P2P 窗口或点击“附加游戏”。无有效延迟样本时显示等待状态；中继链路可能无法测得延迟。
+7. 需要共享数据时，按照下方「腾讯文档设置」完成你自己的文档授权。也可先使用本机记录和悬浮窗。
+
+全局反斜杠键 `\` 提醒评价；点击“填写评价”会将输入窗口置前。关闭主窗口隐藏到托盘，双击托盘图标恢复，使用“退出程序”彻底退出。
+
+### 软件内更新（2.8.0 起）
+
+从 **设置 → 更多操作 → 软件更新**，或托盘菜单的 **软件更新** 打开更新窗口。窗口自动检查本项目 GitHub 的最新正式 Release，显示版本、大小和更新说明。点击 **下载并更新** 后自动：
+
+1. 下载本项目 Release 的 ZIP 和 SHA-256 校验文件。
+2. 验证下载完整性、SHA-256、程序版本和解压路径。
+3. 确认当前评价或腾讯同步已结束，准备就绪后退出记录工具。
+4. 将被替换的程序文件备份到安装根目录的 `update-backups/`，替换程序并重启。
+
+游戏保持运行，个人设置、评价、黑名单、上传回执和腾讯授权保留在原位置。这些个人数据不会上传到 GitHub。更新窗口只在打开或点击“重新检查”时查询 GitHub。发布程序尚未使用商业数字签名，请从本仓库 Release 下载。
+
+下载或准备失败时当前版本继续运行；文件替换失败时会尝试恢复已替换的程序文件，备份也可用于手动恢复。下载暂存位于 `%LOCALAPPDATA%\NightReignRecorder\Updates\`，确认更新完成且更新器已退出后可自行清理旧缓存。程序文件备份不自动删除。
+
+![软件更新窗口示例](docs/images/update.png)
+
+### 从 2.5 / 2.7 等旧版本升级
+
+旧版本没有软件内更新窗口，需要先手动升级一次：
+
+1. 从托盘退出记录工具，并备份原安装目录。
+2. 把新 ZIP 解压到临时目录，将新的 **NightReignRecorder** 和 **NightReignLauncher** 两个文件夹合并覆盖到原安装位置，替换同名程序文件。
+3. **保留旧目录中的个人 JSON 文件与日志，不要先删除旧安装目录。** Release 不包含这些个人文件，正常合并覆盖不会替换它们。
+4. 重新运行 `Create-Desktop-Shortcuts.cmd`，再从桌面启动。
+
+保持原路径和 Windows 账号可保留腾讯授权；移动目录或换电脑后可能需要重新授权。升级后不再启动独立 SteamP2PInfo，旧的腾讯周期刷新设置会自动停用。
 
 ## 功能
 
 - 队友昵称、SteamID64、主页、Ping、游玩时长、Steam 好友标记。
+- 软件更新窗口：检查 GitHub 最新正式 Release，下载校验、备份、更新并重启。
+- Slate 深色工作台：当前对局、历史、黑名单、腾讯同步、悬浮窗和设置分区；专业 SVG 图标和统一交互状态。
 - 历史评价与流派合并显示，仅显示内容。
 - 红黑榜仅显示「成分」列的彩色多选标签；没有成分时隐藏。
 - 社区表命中时显示 **《被挂》**；没有命中时隐藏。
-- 成分颜色：绿色「惊人的老人👴」、红色「神人😵」、黄色「⚠卡比」、蓝色「不懂事萌新👶」、紫色「CE😈」。
+- 成分颜色：绿色「惊人的老人」、红色「神人」、黄色「卡比」、蓝色「不懂事萌新」、紫色「CE」。
 - 背景默认 50% 透明，文字保持清晰，可调 0%–85%；支持鼠标穿透、解锁拖动和双击主页。
 - 对局结束后用非阻塞提醒邀请评价；全局反斜杠键 `\` 可手动提醒，支持修改快捷键和防抖。
 - 本机持久黑名单：按 SteamID64 过滤，支持链接、可解析自定义主页、搜索、备注和从当前队友添加。
+- 点击「跳过本局」后，本局全部队友均不计入本机一起游玩次数，不创建评价或上传任务；以前的记录保留，重启后仍生效。
+- 自动查询 Steam 公开页面中的黑夜君临时长；资料不公开时显示「私密资料」，公开页面评论入口关闭时显示「关闭评论区」。收到的「小丑」「欢乐有趣」奖励有正数时额外显示数量。
 
 成分和社区标签仅呈现文档里的记录，不是程序对玩家的判断。请勿据此骚扰、曝光或攻击玩家。
 
@@ -43,7 +96,11 @@ Windows 11 x64 队友悬浮窗工具。再次遇到队友时查看历史评价�
 
 其他表不读取单元格。「红黑榜」「社区被挂的人」不接受程序写入。
 
-默认启动时读取三表、每 60 秒刷新、保存新评价后立即同步。可在设置中关闭自动同步，或调整刷新间隔。旧历史不会自动整批回填；标记为「手工已记」的评价不会重新上传。
+默认启动时读取三个指定表一次，保存新评价后立即尝试上传。后台不定时刷新，也不在保存前后重新读取三表；追加时仅访问「野排记录」并保留空行检查与写后读回。共享资料使用启动缓存，需要更新时点击「立即同步」或重启工具。旧版的周期刷新设置会自动停用。旧历史不会自动整批回填；标记为「手工已记」的评价不会重新上传。
+
+### 接口额度与错误提示
+
+腾讯返回 400006 时表示授权校验失败；400007 表示接口访问额度或账号权益受限。授权成功并不取消腾讯的调用限制。程序遇到 400007 后会对后续自动上传尝试冷却 30 分钟，HTTP 429 冷却 5 分钟；冷却结束不主动发请求。缓存资料和本机待上传评价保留，后续启动、保存新评价或手动同步时再按持久队列核对和追加。手动同步可主动检查，不自动重传手工已记的历史。
 
 ### 列格式
 
@@ -81,7 +138,13 @@ Steam IPC 连接生命周期用于建立本机对局；游戏 AppID 为 2622380�
 
 连接不总随游戏结算结束，尤其是相同队友连续组队。可手动使用「本局结束/评价」和「标记为新一局」。重复手动标记会增加本机次数。
 
-Ping 和时长读取 SteamP2PInfo 可访问的界面。P2P 未附加、权限不一致、数据未测到或过期时显示未知。Steam 好友使用 P2P 发行包附带的 Steam SDK，通过短时子进程查询；失败时显示「好友未确认」。
+Ping 由内置后台组件读取。新版 SteamNetworkingMessages 连接直接读取 Steam 的连接状态；旧版 SteamNetworking 连接通过 Windows ETW 关联现有 STUN 事件的大小与时间，估算链路往返延迟。只保留当前队友的端点元数据，不读取网络负载，不主动发送探测包。旧版结果显示「估算」，悬浮窗以 `~` 标识；中继结果仅表示对应中继链路估算，不承诺等于完整游戏端到端延迟。没有样本、断线或样本过期时显示未知。
+
+内置组件和好友查询使用同一个内部后台进程，自动核对当前 Steam 账号。游戏退出或记录工具关闭后，该后台进程自动退出，驻留主界面不持有游戏的 Steam SDK 上下文。Steam 或游戏重启时自动重连，并重新开启 Steam IPC 日志；「重新连接游戏」可手动重试。不会启动独立 SteamP2PInfo 窗口。
+
+时长读取 Steam 公开个人主页中 AppID 2622380 的最近游戏卡片。历史手填值只标注为「历史记录」，不作为新的自动查询结果；评价窗口允许勾选「手动修正时长」。后台查询不会覆盖已勾选的手动修正值。私密资料不会保存为 0 小时。
+
+Steam 未展示该游戏的最近卡片时可能无法查询时长，此时显示未知并保留手动修正入口。评论状态依据匿名公开页面的可见性判断；私密页、登录页或无法识别的页面不判为关闭。奖励仅统计个人奖励页的「获得的奖励」，不混入赠出数量；零或不可用时隐藏。公开资料在内存中缓存约 10 分钟，失败约 1 分钟后可重试，不需要 Steam 密码、Cookie 或 API Key。
 
 工具不注入游戏、不读取游戏内存，不解析加密存档，也不绕过反作弊。
 
@@ -110,14 +173,14 @@ JSON 使用临时文件和安全替换，保留 `.bak`。升级前退出工具�
 
 ## 从源码构建
 
-需要 Windows 和 .NET 8 SDK。项目没有第三方 NuGet 库依赖。
+需要 Windows 和 .NET 8 SDK。GUI 为 WinForms，UI Automation 使用 WPF 的互操作程序集；Svg 3.4.8 渲染图标，HtmlAgilityPack 1.13.1 解析公开 Steam 页面，ExCSS 4.2.3 为传递依赖；Microsoft.Diagnostics.Tracing.TraceEvent 3.2.8 用于 Windows 网络事件元数据监听。
 
 ```powershell
 # 测试、编译；开发版需要 .NET 8 Desktop Runtime
 .\scripts\Build.ps1
 
 # 生成自带运行时的 Windows x64 ZIP 与 SHA-256 校验文件
-.\scripts\Publish-Release.ps1 -Version 2.5.0
+.\scripts\Publish-Release.ps1 -Version 2.8.0
 
 # 隔离 GUI 测试：示例数据，无真实腾讯写入
 .\scripts\Test-Gui.ps1
@@ -129,4 +192,6 @@ JSON 使用临时文件和安全替换，保留 `.bak`。升级前退出工具�
 
 本项目采用 [MIT License](LICENSE)。参考 [Nightreign Expedition Archive](https://github.com/DK95827/Nightreign-Expedition-Archive) 的交互独立实现，相关声明保存在 [notices/NEA-LICENSE.txt](notices/NEA-LICENSE.txt)。
 
-实时玩家信息来自独立安装的 [SteamP2PInfo Nightreign Edition](https://github.com/HiKi74/SteamP2PInfo-Nightreign-Edition-EN-ZH-/releases/tag/nightreign)。Steam、游戏和第三方工具遵循各自许可，与本项目无隶属关系。
+SVG 图标来自 Lucide，许可见 [Lucide-LICENSE.txt](notices/Lucide-LICENSE.txt)。其他第三方许可见 [Svg](notices/SVG-NET-LICENSE.txt)、[HtmlAgilityPack](notices/HtmlAgilityPack-LICENSE.txt)、[ExCSS](notices/ExCSS-LICENSE.txt)。发布包随附全部声明。
+
+内置连接读取与旧版 P2P 延迟估算参考 [SteamP2PInfo Nightreign Edition](https://github.com/HiKi74/SteamP2PInfo-Nightreign-Edition) 的 MIT 源码，许可见 [SteamP2PInfo](notices/SteamP2PInfo-LICENSE.txt)。Steam ABI 参考 [Steamworks.NET](https://github.com/rlabrecque/Steamworks.NET)，许可见 [Steamworks.NET](notices/Steamworks.NET-LICENSE.txt)。ETW 库许可见 [TraceEvent](notices/TraceEvent-LICENSE.txt)。不分发游戏的 Steam DLL；从本机已安装的游戏目录只读加载。Steam、游戏和第三方工具遵循各自许可，与本项目无隶属关系。

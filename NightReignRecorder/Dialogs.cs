@@ -12,7 +12,7 @@ internal static class Prompt
         var ok = new Button { Text = "确定", DialogResult = DialogResult.OK, Location = new Point(345, 110), Size = new Size(90, 32) };
         var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Location = new Point(450, 110), Size = new Size(90, 32) };
         f.Controls.Add(ok); f.Controls.Add(cancel); f.AcceptButton = ok; f.CancelButton = cancel;
-        return f.ShowDialog(owner) == DialogResult.OK ? text.Text : null;
+        UiTheme.Apply(f); return f.ShowDialog(owner) == DialogResult.OK ? text.Text : null;
     }
 }
 
@@ -24,6 +24,7 @@ internal sealed class BlacklistForm : Form
     readonly DataGridView grid = new() { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AllowUserToDeleteRows = false, MultiSelect = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill };
     readonly Label status = new() { Dock = DockStyle.Bottom, Height = 38 };
     bool busy;
+    internal bool IsBusy => busy;
     public BlacklistForm(Blacklist blacklist, SteamProfiles profiles)
     {
         this.blacklist = blacklist; this.profiles = profiles;
@@ -98,27 +99,38 @@ internal sealed class HotkeyForm : Form
     }
 }
 
+
 internal sealed class SettingsForm : Form
 {
     public SettingsForm(AppConfig config)
     {
-        Text = "设置"; Font = new Font("Microsoft YaHei UI", 10); ClientSize = new Size(720, 310); StartPosition = FormStartPosition.CenterParent;
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 5, Padding = new Padding(16) };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 160)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        TextBox Field(string label, string value, int row)
+        Text="设置";Font=UiTheme.Body;ClientSize=new(900,560);MinimumSize=new(720,460);StartPosition=FormStartPosition.CenterParent;BackColor=UiTheme.Background;
+        var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Padding=new(12),BackColor=UiTheme.Background};
+        root.RowStyles.Add(new(SizeType.Percent,100));root.RowStyles.Add(new(SizeType.Absolute,55));
+        var columns=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=Padding.Empty,BackColor=UiTheme.Background};
+        columns.ColumnStyles.Add(new(SizeType.Percent,57));columns.ColumnStyles.Add(new(SizeType.Percent,43));
+        var left=UiLayout.Section("连接与账号","本人账号自动排除在队友记录之外。");
+        var right=UiLayout.Section("记录习惯","评价由你保存；跳过的对局不计入同场次数。");right.Panel.Margin=Padding.Empty;
+        var own=new TextBox{Text=config.SelfId,PlaceholderText="留空，自动读取当前 Steam 登录账号"};
+        var steam=new TextBox{Text=config.SteamPath};
+        var autoConnection=UiTheme.Label("延迟检测已内置，游戏运行时自动连接。\n游戏退出后释放连接，无需打开 P2P 窗口。",UiTheme.Small,UiTheme.Good);autoConnection.AutoSize=false;autoConnection.Height=67;
+        left.Content.Controls.Add(UiLayout.Field("本人 SteamID64",own));
+        left.Content.Controls.Add(UiLayout.Field("Steam 目录",steam));
+        left.Content.Controls.Add(autoConnection);
+        var explanation=UiTheme.Label("内置延迟检测需要以管理员身份运行工具。\n若连接未随结算结束，请使用“标记为新一局”。",UiTheme.Caption,UiTheme.Muted);explanation.AutoSize=false;explanation.Height=54;left.Content.Controls.Add(explanation);
+        var hotkey=UiTheme.Label("全局评价快捷键   "+NativeHotkey.Display(config.Hotkey,config.Modifiers),UiTheme.Body);hotkey.Name="settings-hotkey";hotkey.Height=36;hotkey.AutoSize=false;right.Content.Controls.Add(hotkey);
+        var ask=new CheckBox{Text="联机结束后主动询问评价",Checked=config.AskForReviews,Height=33,ForeColor=UiTheme.Text,BackColor=UiTheme.Surface};right.Content.Controls.Add(ask);
+        var description=UiTheme.Label("Steam 公开时长会自动查询。\n私密资料与评论区状态分别标注。\n小丑、欢乐有趣仅在有获奖数量时显示。",UiTheme.Small,UiTheme.Muted);description.AutoSize=false;description.Height=94;description.Margin=new(0,12,0,8);right.Content.Controls.Add(description);
+        var moreLabel=UiTheme.Label("更多操作",UiTheme.Small);moreLabel.Margin=new(0,10,0,7);right.Content.Controls.Add(moreLabel);
+        var actions=new FlowLayoutPanel{Height=138,WrapContents=true,BackColor=UiTheme.Surface,Margin=Padding.Empty,Name="settings-actions"};right.Content.Controls.Add(actions);
+        columns.Controls.Add(left.Panel,0,0);columns.Controls.Add(right.Panel,1,0);root.Controls.Add(columns,0,0);
+        var footer=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Padding=new(0,13,0,0),BackColor=UiTheme.Background};
+        var save=UiTheme.Button("保存设置",Save,"check",primary:true);footer.Controls.Add(save);root.Controls.Add(footer,0,1);Controls.Add(root);UiTheme.Apply(this);
+        void Save()
         {
-            layout.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(4, 10, 4, 4) }, 0, row);
-            var t = new TextBox { Text = value, Dock = DockStyle.Fill, Margin = new Padding(4, 8, 4, 8) }; layout.Controls.Add(t, 1, row); return t;
+            if(own.Text.Trim()!=""&&!SteamIds.Valid(own.Text.Trim())){MessageBox.Show(this,"本人 SteamID64 格式无效。","设置");return;}
+            if(!Directory.Exists(steam.Text.Trim())){MessageBox.Show(this,"请填写存在的 Steam 目录。","设置");return;}
+            config.SelfId=own.Text.Trim();config.SteamPath=steam.Text.Trim();config.AskForReviews=ask.Checked;DialogResult=DialogResult.OK;
         }
-        var own = Field("本人 SteamID64", config.SelfId, 0); var steam = Field("Steam 目录", config.SteamPath, 1); var tool = Field("SteamP2PInfo 路径", config.ToolPath, 2);
-        layout.Controls.Add(new Label { Text = "本人 ID 留空时自动读取当前 Steam 登录账号。\n若日志未完整记录换局，使用“重置当前对局记录状态”。", AutoSize = true, MaximumSize = new Size(500, 80) }, 1, 3);
-        var save = new Button { Text = "保存设置", AutoSize = true, Height = 36, Anchor = AnchorStyles.Right }; layout.Controls.Add(save, 1, 4);
-        save.Click += (_, _) =>
-        {
-            if (own.Text.Trim() != "" && !SteamIds.Valid(own.Text.Trim())) { MessageBox.Show(this, "本人 SteamID64 格式无效。"); return; }
-            if (!Directory.Exists(steam.Text.Trim()) || !File.Exists(tool.Text.Trim())) { MessageBox.Show(this, "请填写存在的 Steam 目录和 SteamP2PInfo.exe 路径。"); return; }
-            config.SelfId = own.Text.Trim(); config.SteamPath = steam.Text.Trim(); config.ToolPath = tool.Text.Trim(); DialogResult = DialogResult.OK;
-        };
-        Controls.Add(layout);
     }
 }

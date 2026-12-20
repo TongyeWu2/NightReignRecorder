@@ -8,7 +8,14 @@
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>NightReignRecorder</AssemblyName>
-    <Version>2.5.0</Version>
+    <ApplicationIcon>Assets\App.ico</ApplicationIcon>
+    <Version>2.8.0</Version>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../NightReignRecorder.Core/NightReignRecorder.Core.csproj" /></ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.8" />
+    <PackageReference Include="Svg" Version="3.4.8" />
+  </ItemGroup>
+  <ItemGroup><EmbeddedResource Include="Assets\Icons\*.svg" /></ItemGroup>
+  <PropertyGroup><ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode></PropertyGroup>
 </Project>

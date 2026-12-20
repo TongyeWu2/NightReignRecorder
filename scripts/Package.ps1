@@ -1,4 +1,4 @@
-﻿param([string]$Version = '2.5', [string]$RecorderSource = 'dist\NightReignRecorder')
+﻿param([string]$Version = '2.8', [string]$RecorderSource = 'dist\NightReignRecorder')
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $stage = Join-Path $projectRoot ('dist\package-' + [guid]::NewGuid().ToString('N'))
@@ -8,14 +8,23 @@ foreach($project in @('NightReignRecorder','NightReignLauncher')) {
     $target = Join-Path $stage $project
     New-Item -ItemType Directory -Path $target -Force | Out-Null
     $prefix = [regex]::Escape($project)
-    $files = @(Get-ChildItem -LiteralPath $source -File | Where-Object { $_.Name -match ('^' + $prefix + '(\.Core)?\.(exe|dll|pdb|deps\.json|runtimeconfig\.json)$') })
-    if(-not ($files.Name -contains ($project + '.exe'))) { throw ('Published executable missing: ' + $project) }
-    foreach($file in $files) { Copy-Item -LiteralPath $file.FullName -Destination $target }
+    $files = @(Get-ChildItem -LiteralPath $source -Recurse -File | Where-Object {
+        ($_.Extension -eq '.dll' -and $_.Name -ne 'steam_api64.dll' -and $_.FullName -notmatch '[\\/]backups[\\/]|[\\/]logs[\\/]') -or
+        $_.Name -eq ($project+'.exe') -or $_.Name -match ('^'+$prefix+'\.(deps|runtimeconfig)\.json$')
+    })
+    if(-not ($files.Name -contains ($project+'.exe'))) { throw ('Published executable missing: '+$project) }
+    foreach($file in $files) {
+        $relative=$file.FullName.Substring($source.Length+1)
+        $destination=Join-Path $target $relative
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))|Out-Null
+        Copy-Item -LiteralPath $file.FullName -Destination $destination
+    }
+
 }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'README.md') -Destination (Join-Path $stage 'README.md')
 $notices = Join-Path $stage 'NightReignRecorder\notices'
 New-Item -ItemType Directory -Path $notices -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $projectRoot 'notices\NEA-LICENSE.txt') -Destination $notices
+Get-ChildItem -LiteralPath (Join-Path $projectRoot 'notices') -Filter '*-LICENSE.txt' -File | Copy-Item -Destination $notices
 $zip = Join-Path $projectRoot ('dist\NightReignRecorder-V' + $Version + '-Windows-x64.zip')
 Compress-Archive -LiteralPath @((Join-Path $stage 'NightReignRecorder'),(Join-Path $stage 'NightReignLauncher'),(Join-Path $stage 'README.md')) -DestinationPath $zip -Force
 Add-Type -AssemblyName System.IO.Compression.FileSystem

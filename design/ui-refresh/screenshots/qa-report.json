@@ -1,0 +1,134 @@
+{
+  "errors": [],
+  "checks": [
+    {
+      "scheme": "a",
+      "page": "live",
+      "width": 1440,
+      "documentWidth": 1440,
+      "issues": []
+    },
+    {
+      "scheme": "a",
+      "page": "settings",
+      "width": 1440,
+      "documentWidth": 1425,
+      "issues": []
+    },
+    {
+      "scheme": "a",
+      "page": "live",
+      "width": 1024,
+      "documentWidth": 1009,
+      "issues": []
+    },
+    {
+      "scheme": "a",
+      "page": "live",
+      "width": 768,
+      "documentWidth": 753,
+      "issues": []
+    },
+    {
+      "scheme": "a",
+      "page": "live",
+      "width": 480,
+      "documentWidth": 465,
+      "issues": []
+    },
+    {
+      "scheme": "a",
+      "dpi": 200,
+      "page": "live",
+      "width": 1280,
+      "documentWidth": 1265,
+      "issues": []
+    },
+    {
+      "scheme": "b",
+      "page": "live",
+      "width": 1440,
+      "documentWidth": 1440,
+      "issues": []
+    },
+    {
+      "scheme": "b",
+      "page": "settings",
+      "width": 1440,
+      "documentWidth": 1425,
+      "issues": []
+    },
+    {
+      "scheme": "b",
+      "page": "live",
+      "width": 1024,
+      "documentWidth": 1009,
+      "issues": []
+    },
+    {
+      "scheme": "b",
+      "page": "live",
+      "width": 768,
+      "documentWidth": 753,
+      "issues": []
+    },
+    {
+      "scheme": "b",
+      "page": "live",
+      "width": 480,
+      "documentWidth": 465,
+      "issues": []
+    },
+    {
+      "scheme": "b",
+      "dpi": 200,
+      "page": "live",
+      "width": 1280,
+      "documentWidth": 1265,
+      "issues": []
+    },
+    {
+      "scheme": "c",
+      "page": "live",
+      "width": 1440,
+      "documentWidth": 1440,
+      "issues": []
+    },
+    {
+      "scheme": "c",
+      "page": "settings",
+      "width": 1440,
+      "documentWidth": 1425,
+      "issues": []
+    },
+    {
+      "scheme": "c",
+      "page": "live",
+      "width": 1024,
+      "documentWidth": 1009,
+      "issues": []
+    },
+    {
+      "scheme": "c",
+      "page": "live",
+      "width": 768,
+      "documentWidth": 753,
+      "issues": []
+    },
+    {
+      "scheme": "c",
+      "page": "live",
+      "width": 480,
+      "documentWidth": 465,
+      "issues": []
+    },
+    {
+      "scheme": "c",
+      "dpi": 200,
+      "page": "live",
+      "width": 1280,
+      "documentWidth": 1265,
+      "issues": []
+    }
+  ]
+}

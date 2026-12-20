@@ -34,11 +34,11 @@ internal static class SteamFriendReader
     // Diagnostic text deliberately excludes account IDs and local paths.
     public static string LastStatus { get; private set; } = "好友状态尚未读取";
 
-    public static IReadOnlyDictionary<string, bool?> Read(string toolPath, string expectedSelfId, string[] peerIds)
+    public static IReadOnlyDictionary<string, bool?> Read(string toolPath, string expectedSelfId, string[] peerIds, bool initializeEmpty = false)
     {
         var result = peerIds.Where(SteamIds.Valid).Distinct(StringComparer.Ordinal)
             .ToDictionary(id => id, _ => (bool?)null, StringComparer.Ordinal);
-        if (result.Count == 0) return result;
+        if (result.Count == 0 && !initializeEmpty) return result;
 
         lock (Sync)
         {
@@ -57,13 +57,13 @@ internal static class SteamFriendReader
             {
                 if (string.IsNullOrWhiteSpace(toolPath))
                 {
-                    LastStatus = "未设置 SteamP2PInfo 路径";
+                    LastStatus = "未找到可用的 Steam 组件";
                     return result;
                 }
-                string nativePath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(toolPath))!, "steam_api64.dll");
+                string nativePath = Path.GetFileName(toolPath).Equals("steam_api64.dll",StringComparison.OrdinalIgnoreCase) ? Path.GetFullPath(toolPath) : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(toolPath))!, "steam_api64.dll");
                 if (!File.Exists(nativePath))
                 {
-                    LastStatus = "SteamP2PInfo 的 Steam SDK 文件缺失";
+                    LastStatus = "Steam 组件文件缺失";
                     return result;
                 }
                 if (library != IntPtr.Zero && !string.Equals(nativePath, libraryPath, StringComparison.OrdinalIgnoreCase))
@@ -150,6 +150,15 @@ internal static class SteamFriendReader
         lock (Sync) { stopped = true; ShutdownCore(); }
     }
 
+    internal static IntPtr VerifiedLibrary(string expectedSelfId)
+    {
+        lock(Sync)
+        {
+            if(!initialized || library==IntPtr.Zero || getUser==null || loggedOn==null || getSteamId==null)return IntPtr.Zero;
+            var user=getUser();
+            return user!=IntPtr.Zero && loggedOn(user) && getSteamId(user).ToString(CultureInfo.InvariantCulture)==expectedSelfId ? library : IntPtr.Zero;
+        }
+    }
     private static void Load(string path)
     {
         library = NativeLibrary.Load(path);
@@ -160,8 +169,8 @@ internal static class SteamFriendReader
             init = Export<InitDelegate>("SteamAPI_Init");
             shutdown = Export<VoidDelegate>("SteamAPI_Shutdown");
             releaseThreadMemory = Export<VoidDelegate>("SteamAPI_ReleaseCurrentThreadMemory");
-            getFriends = Export<InterfaceDelegate>("SteamAPI_SteamFriends_v017");
-            getUser = Export<InterfaceDelegate>("SteamAPI_SteamUser_v021");
+            getFriends = new[]{"SteamAPI_SteamFriends_v018","SteamAPI_SteamFriends_v017"}.Select(name=>NativeLibrary.TryGetExport(library,name,out var address)?Marshal.GetDelegateForFunctionPointer<InterfaceDelegate>(address):null).FirstOrDefault(value=>value!=null) ?? throw new EntryPointNotFoundException("Steam friends interface unavailable");
+            getUser = new[]{"SteamAPI_SteamUser_v023","SteamAPI_SteamUser_v022","SteamAPI_SteamUser_v021"}.Select(name=>NativeLibrary.TryGetExport(library,name,out var address)?Marshal.GetDelegateForFunctionPointer<InterfaceDelegate>(address):null).FirstOrDefault(value=>value!=null) ?? throw new EntryPointNotFoundException("Steam user interface unavailable");
             loggedOn = Export<LoggedOnDelegate>("SteamAPI_ISteamUser_BLoggedOn");
             getSteamId = Export<SteamIdDelegate>("SteamAPI_ISteamUser_GetSteamID");
             getFriendCount = Export<FriendCountDelegate>("SteamAPI_ISteamFriends_GetFriendCount");

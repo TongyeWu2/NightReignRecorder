@@ -66,7 +66,7 @@ public sealed partial class ArchiveStore
         {
             var matched = HistoryMatcher.Match(state.DocumentEntries, id, name);
             int documentGames = matched.Entries.Where(e => e.SourceSheet == "野排记录").Select(e => e.RoundKey.Length > 0 ? e.RoundKey : e.Key).Distinct(StringComparer.Ordinal).Count();
-            return new PeerHistory(state.Encounters.Count(e => e.Key != excludeMatchKey && e.Players.Any(p => p.SteamId == id)),
+            return new PeerHistory(state.Encounters.Count(e => e.ReviewState != "skipped" && e.Key != excludeMatchKey && e.Players.Any(p => p.SteamId == id)),
                 state.Reviews.Where(r => r.SteamId == id).OrderByDescending(r => r.UpdatedUtc).FirstOrDefault(),
                 state.SharedReviews.Where(r => r.SteamId == id && r.AuthorId != state.InstallationId).OrderByDescending(r => r.UpdatedUtc).FirstOrDefault())
             { DocumentNotes = matched.Entries, NameMatchedSheets = matched.NameMatchedSheets, DocumentGameCount = documentGames };

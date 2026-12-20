@@ -1,6 +1,6 @@
-﻿param([string]$Version='2.5.0', [switch]$SkipTests)
+﻿param([string]$Version='2.8.0', [switch]$SkipTests)
 $ErrorActionPreference = 'Stop'
-if($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Use a semantic version such as 2.5.0.' }
+if($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Use a semantic version such as 2.8.0.' }
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $stage = Join-Path $projectRoot ('dist\release-stage-'+[guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($stage) | Out-Null
@@ -22,9 +22,9 @@ try {
     [IO.File]::WriteAllLines((Join-Path $stage 'Create-Desktop-Shortcuts.cmd'), @('@echo off','powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0Install-Shortcuts.ps1"','if errorlevel 1 pause'), [Text.Encoding]::ASCII)
     $notices = Join-Path $stage 'NightReignRecorder\notices'
     [IO.Directory]::CreateDirectory($notices) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $projectRoot 'notices\NEA-LICENSE.txt') -Destination $notices
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'notices') -Filter '*-LICENSE.txt' -File | Copy-Item -Destination $notices
     [IO.Directory]::CreateDirectory((Join-Path $stage 'docs\images')) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $projectRoot 'docs\images\overlay.png') -Destination (Join-Path $stage 'docs\images')
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'docs\images') -Filter '*.png' -File | Copy-Item -Destination (Join-Path $stage 'docs\images')
     $private = @(Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object {
         $_.Name -match '^(config|blacklist|encounters|profile-cache|session-state|tencent-sync-status)\.json|credentials|\.pdb$|\.(bak|tmp)$'
     })

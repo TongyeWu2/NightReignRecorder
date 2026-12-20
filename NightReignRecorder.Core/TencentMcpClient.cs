@@ -59,6 +59,7 @@ public sealed class TencentMcpClient : IDisposable
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (response.StatusCode == HttpStatusCode.TooManyRequests) throw new TencentServiceException(429);
             if (!response.IsSuccessStatusCode) throw new IOException($"腾讯连接失败（HTTP {(int)response.StatusCode}），请检查授权及文档权限。");
             if (response.Headers.TryGetValues("Mcp-Session-Id", out var sessions))
             {
@@ -114,14 +115,22 @@ public sealed class TencentMcpClient : IDisposable
         using var doc = JsonDocument.Parse(message, new JsonDocumentOptions { MaxDepth = 64 }); var root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("腾讯响应格式无效。");
         if (!root.TryGetProperty("id", out var replyId) || replyId.ValueKind != JsonValueKind.Number || !replyId.TryGetInt32(out int reply) || reply != id) return null;
-        if (root.TryGetProperty("error", out _)) throw new IOException("腾讯接口拒绝请求，请检查授权、文档权限和账号权益。");
+        if (root.TryGetProperty("error", out var error))
+        {
+            if (error.ValueKind==JsonValueKind.Object && error.TryGetProperty("code",out var value))
+            {
+                if(value.ValueKind==JsonValueKind.Number && value.TryGetInt32(out int number)) throw new TencentServiceException(number);
+                if(value.ValueKind==JsonValueKind.String && int.TryParse(value.GetString(),out number)) throw new TencentServiceException(number);
+            }
+            throw new IOException("腾讯接口拒绝请求，未提供有效错误码；本机评价已保留。");
+        }
         if (!root.TryGetProperty("result", out var result) || result.ValueKind != JsonValueKind.Object) throw new InvalidDataException("腾讯响应缺少结果。");
         return result.Clone();
     }
     async Task Initialize(CancellationToken ct)
     {
         if (tools != null) return;
-        var init = await Rpc("initialize", new { protocolVersion = "2025-03-26", capabilities = new { }, clientInfo = new { name = "NightReignRecorder", version = "2.5.0" } }, ct);
+        var init = await Rpc("initialize", new { protocolVersion = "2025-03-26", capabilities = new { }, clientInfo = new { name = "NightReignRecorder", version = "2.6.0" } }, ct);
         string version = Text(init, "protocolVersion");
         if (version is not ("2025-03-26" or "2024-11-05" or "2025-06-18")) throw new InvalidDataException("腾讯 MCP 协议版本暂不受支持。");
         http.DefaultRequestHeaders.Add("MCP-Protocol-Version", version);
@@ -159,7 +168,7 @@ public sealed class TencentMcpClient : IDisposable
             if (payload.TryGetProperty(field, out var code))
             {
                 if (code.ValueKind != JsonValueKind.Number || !code.TryGetInt32(out int value)) throw new InvalidDataException("腾讯业务状态无效。");
-                if (value != 0) throw new IOException($"腾讯拒绝操作（业务码 {value}），请检查授权和编辑权限。");
+                if (value != 0) throw new TencentServiceException(value);
             }
         return payload.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object ? data.Clone() : payload.Clone();
     }

@@ -23,9 +23,40 @@ public static class TencentSyncTests
             await Test("Startup refresh and immediate upload defaults; document identity ignores tab", () =>
             {
                 var config = new TencentSettings();
-                Check(config.RefreshOnStart && config.AutoSync && config.UploadReviews && config.RefreshSeconds == 60, "Automatic startup/save behavior disabled");
+                Check(config.RefreshOnStart && !config.AutoSync && config.UploadReviews, "Event-driven startup/save defaults incorrect");
+                var legacy=new TencentSettings{AutoSync=true,RefreshOnStart=false,UploadReviews=false};
+                Check(legacy.ApplyEventDrivenPolicy() && !legacy.AutoSync && legacy.RefreshOnStart && legacy.UploadReviews && !legacy.ApplyEventDrivenPolicy(),"Legacy periodic policy not migrated exactly once");
                 Check(TencentMcpClient.DocumentKey(Url) == TencentMcpClient.DocumentKey(Url.Replace("BB08J2", "OTHER")), "Tab changed outbox destination identity");
                 return Task.CompletedTask;
+            });
+            await Test("Startup reads three sheets once; saved reviews upload without reference refresh",async()=>
+            {
+                var server=new Server{NonemptyReferenceSheets=true};
+                var store=new ArchiveStore(Path.Combine(caseDirectory,"event-driven.json"));
+                var start=await TencentSyncCoordinator.Run(TencentSyncMode.Startup,Settings,Credentials,store,handler:new Handler(server));
+                Check(start.Read?.ReadSheets.Length==3 && server.ReadSheets.Count(s=>s=="RED")==1 && server.ReadSheets.Count(s=>s=="COMM")==1,"Startup must read references once");
+                int reads=server.ReadSheets.Count, handshakes=server.Handshakes;
+                var cached=store.Snapshot.DocumentEntries;
+                var encounter=store.Observe("saved-event",[new(SteamIds.FromAccount(10001),"A")],DateTime.UtcNow);
+                store.SaveReviews(encounter.Id,[Review(encounter.Id,store.AuthorId)],Url);
+                var saved=await TencentSyncCoordinator.Run(TencentSyncMode.ReviewSaved,Settings,Credentials,store,handler:new Handler(server));
+                Check(saved.Read==null && saved.Uploaded==1 && saved.Pending==0,"Saved review not uploaded");
+                Check(server.ReadSheets.Skip(reads).All(s=>s=="PLAY"),"Saving reread reference sheets");
+                Check(server.ReadSheets.Count(s=>s=="RED")==1 && server.ReadSheets.Count(s=>s=="COMM")==1,"Post-upload full refresh occurred");
+                Check(store.Snapshot.DocumentEntries.SequenceEqual(cached),"Upload cleared startup cache");
+                Check(server.Mutations.Count(n=>n=="sheet.set_range_value")==1 && server.Handshakes==handshakes+1,"Unexpected upload retry");
+                reads=server.ReadSheets.Count;
+                await TencentSyncCoordinator.Run(TencentSyncMode.Manual,Settings,Credentials,store,handler:new Handler(server));
+                Check(server.ReadSheets.Skip(reads).Contains("RED") && server.ReadSheets.Skip(reads).Contains("COMM"),"Manual refresh missing");
+                Check(server.Mutations.Count(n=>n=="sheet.set_range_value")==1,"Manual action duplicated review");
+                cached=store.Snapshot.DocumentEntries;
+                var next=store.Observe("quota-event",[new(SteamIds.FromAccount(10001),"A")],DateTime.UtcNow);
+                store.SaveReviews(next.Id,[Review(next.Id,store.AuthorId)],Url);
+                server.RpcErrorCode=400007;
+                var quota=await Fails(async()=>await TencentSyncCoordinator.Run(TencentSyncMode.ReviewSaved,Settings,Credentials,store,handler:new Handler(server)));
+                Check(quota is TencentServiceException{Code:400007} && store.TencentQueue(Url).Single().State=="pending","Quota lost pending review");
+                Check(store.Snapshot.DocumentEntries.SequenceEqual(cached) && server.Mutations.Count(n=>n=="sheet.set_range_value")==1,"Quota changed cache or wrote review");
+
             });
             await Test("MCP handshake, session headers, exact three-table reads and typed identities", async () =>
             {
@@ -218,6 +249,22 @@ public static class TencentSyncTests
                 handler.Ready = true; var credentials = await auth.Finish();
                 Check(credentials.PersonalToken == Token && handler.Calls == 2, "Authorization token missing");
             });
+            await Test("Quota and authorization errors remain distinct, safe and never mutate",async()=>
+            {
+                foreach(int code in new[]{400007,400006,-32603})
+                foreach(bool sse in new[]{false,true})
+                {
+                    var server=new Server{RpcErrorCode=code};
+                    using var client=new TencentMcpClient(Settings,Credentials,new Handler(server){Sse=sse});
+                    var error=await Fails(async()=>await client.Read());
+                    Check(error is TencentServiceException service && service.Code==code,"RPC business code lost");
+                    var typed=(TencentServiceException)error;
+                    Check(server.Mutations.Count==0,"Rejected read performed mutation");
+                    Check(typed.AccessLimited==(code==400007),"Authorization mislabeled as quota");
+                    Check(code!=400007 || typed.AutomaticRetryDelay>=TimeSpan.FromMinutes(30),"Quota immediately retried");
+                    Check(error.Message.Contains(code.ToString()),"Error code hidden");
+                }
+            });
             await Test("HTTP and business errors redact personal token", async () =>
             {
                 foreach (bool business in new[] { false, true })
@@ -237,8 +284,8 @@ public static class TencentSyncTests
         public List<string> Mutations = [], ReadSheets = [], WrittenTypes = [];
         public Dictionary<int, string> Links = [], DisplayTexts = [];
         public bool LoseWriteReply, FailRead, Denied, BusinessDenied, OccupyDestination, SessionChecked;
-        public bool BareToolNames = true;
-        public int Handshakes;
+        public bool BareToolNames = true, NonemptyReferenceSheets;
+        public int Handshakes, RpcErrorCode;
         public Action? BeforeMutation;
         public Server()
         {
@@ -264,6 +311,11 @@ public static class TencentSyncTests
             {
                 Check(request.Headers.GetValues("Mcp-Session-Id").Single() == "session-one", "Session not forwarded"); server.SessionChecked = true;
                 if (server.Denied) return new(HttpStatusCode.Unauthorized) { Content = new StringContent(Token) };
+                if(server.RpcErrorCode!=0 && method=="tools/call")
+                {
+                    string rejected=JsonSerializer.Serialize(new{jsonrpc="2.0",id,error=new{code=server.RpcErrorCode,message=Token}});
+                    return new(HttpStatusCode.OK){Content=new StringContent(Sse?"data: "+rejected+"\n\n":rejected,Encoding.UTF8,Sse?"text/event-stream":"application/json")};
+                }
                 if (method == "tools/list") result = new { tools = new[] { "sheet.get_sheet_info", "sheet.get_cell_data", "sheet.set_range_value", "sheet.insert_dimension", "sheet.set_link" }.Select(n => new { name = server.BareToolNames ? n["sheet.".Length..] : n }) };
                 else
                 {
@@ -274,7 +326,7 @@ public static class TencentSyncTests
                     if (server.BusinessDenied) payload = new { ret = 400006, msg = Token };
                     else if (name == "sheet.get_sheet_info")
                     {
-                        payload = new { sheets = new[] { ("PLAY", "野排记录"), ("RED", "红黑榜"), ("COMM", "社区被挂的人"), ("SECRET", "其他表") }.Select(s => new { sheet_id = s.Item1, sheet_name = s.Item2, sheet_type = "worksheet", row_count = 1000, col_count = 26, used_range = new { row_count = s.Item1 == "PLAY" ? server.Cells.Keys.Max(k => k.Row) + 1 : 0, col_count = s.Item1 == "PLAY" ? server.Width : 0 } }) };
+                        payload = new { sheets = new[] { ("PLAY", "野排记录"), ("RED", "红黑榜"), ("COMM", "社区被挂的人"), ("SECRET", "其他表") }.Select(s => new { sheet_id = s.Item1, sheet_name = s.Item2, sheet_type = "worksheet", row_count = 1000, col_count = 26, used_range = new { row_count = s.Item1 == "PLAY" ? server.Cells.Keys.Max(k => k.Row) + 1 : server.NonemptyReferenceSheets ? 1 : 0, col_count = s.Item1 == "PLAY" ? server.Width : server.NonemptyReferenceSheets ? server.Width : 0 } }) };
                     }
                     else if (name == "sheet.get_cell_data")
                     {

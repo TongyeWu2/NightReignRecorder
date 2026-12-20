@@ -1,76 +1,55 @@
+
 using System.Drawing.Drawing2D;
 using System.Globalization;
+using System.Text;
 
 namespace NightReignRecorder;
 
 internal static class BadgePainter
 {
-    const int Line = 25;
-    static readonly Dictionary<string, int> widths = [];
-    static IEnumerable<(string Text, bool Emoji)> Runs(string value)
+    public static string DisplayText(string label)
     {
-        var elements = StringInfo.GetTextElementEnumerator(value);
-        string current = ""; bool role = false;
-        while (elements.MoveNext())
-        {
-            string element = elements.GetTextElement();
-            bool emoji = element.Any(char.IsSurrogate) || CharUnicodeInfo.GetUnicodeCategory(element, 0) == UnicodeCategory.OtherSymbol;
-            if (current.Length > 0 && emoji != role) { yield return (current, role); current = ""; }
-            role = emoji; current += element;
-        }
-        if (current.Length > 0) yield return (current, role);
+        var text=new StringBuilder();
+        foreach(var rune in label.EnumerateRunes())
+            if(rune.Value is not (>=0x1F000 and <=0x1FAFF) && rune.Value is not (0x26A0 or 0xFE0F or 0x200D)) text.Append(rune.ToString());
+        return text.ToString().Trim();
     }
-    static int Width(string text, Font font)
+    public static Color Background(string text) => text.Contains("惊人的老人") ? Color.FromArgb(48,88,69)
+        : text.Contains("神人") ? Color.FromArgb(99,61,57) : text.Contains("卡比") ? Color.FromArgb(104,86,35)
+        : text.Contains("萌新") ? Color.FromArgb(52,73,101) : text.Contains("CE",StringComparison.OrdinalIgnoreCase) ? Color.FromArgb(83,64,101)
+        : text=="《被挂》" ? Color.FromArgb(97,51,53) : UiTheme.Raised;
+    static Color Foreground(string text) => text.Contains("惊人的老人") ? Color.FromArgb(199,230,211)
+        : text.Contains("神人") || text=="《被挂》" ? Color.FromArgb(255,215,208)
+        : text.Contains("卡比") ? Color.FromArgb(246,227,166) : text.Contains("萌新") ? Color.FromArgb(210,224,255)
+        : text.Contains("CE",StringComparison.OrdinalIgnoreCase) ? Color.FromArgb(237,218,255) : UiTheme.Muted;
+    static string Icon(string text) => text=="私密资料"?"lock-keyhole":text=="关闭评论区"?"message-square-off":text.StartsWith("小丑")?"drama":text.StartsWith("欢乐有趣")?"smile":"";
+    static int Width(string text,Font font,int dpi)
     {
-        string key = font.Name + "|" + font.SizeInPoints + "|" + text;
-        if (widths.TryGetValue(key, out int found)) return found;
-        using var bitmap = new Bitmap(1, 1); using var graphics = Graphics.FromImage(bitmap);
-        using var emoji = new Font("Segoe UI Emoji", font.SizeInPoints, FontStyle.Regular);
-        float size = Runs(text).Sum(r => graphics.MeasureString(r.Text, r.Emoji ? emoji : font, PointF.Empty, StringFormat.GenericTypographic).Width);
-        int result = (int)Math.Ceiling(size) + 16;
-        if (widths.Count >= 512) widths.Clear(); widths[key] = result; return result;
+        using var bitmap=new Bitmap(1,1);bitmap.SetResolution(dpi,dpi);using var graphics=Graphics.FromImage(bitmap);
+        int width=(int)Math.Ceiling(graphics.MeasureString(DisplayText(text),font,PointF.Empty,StringFormat.GenericTypographic).Width);
+        return width+(int)Math.Round((Icon(text).Length>0?35:18)*dpi/96d);
     }
-    public static Color Background(string text) => text.Contains("惊人的老人") ? Color.FromArgb(99, 173, 119)
-        : text.Contains("神人") ? Color.FromArgb(218, 76, 49)
-        : text.Contains("卡比") ? Color.FromArgb(236, 194, 43)
-        : text.Contains("萌新") ? Color.FromArgb(75, 113, 238)
-        : text.Contains("CE", StringComparison.OrdinalIgnoreCase) ? Color.FromArgb(145, 68, 220)
-        : text == "《被挂》" ? Color.FromArgb(184, 50, 67) : Color.FromArgb(92, 108, 128);
-    public static int Height(Font font, IReadOnlyList<string> labels, int width)
+    public static int Height(Font font,IReadOnlyList<string> labels,int width,int dpi=96)
     {
-        if (labels.Count == 0) return 0;
-        int x = 0, lines = 1;
-        foreach (var label in labels)
-        {
-            int w = Math.Min(width, Width(label, font));
-            if (x > 0 && x + w > width) { x = 0; lines++; }
-            x += w + 5;
-        }
-        return lines * Line;
+        if(labels.Count==0||width<1)return 0;int x=0,lines=1,gap=(int)(5*dpi/96d);
+        foreach(var label in labels){int w=Math.Min(width,Width(label,font,dpi));if(x>0&&x+w>width){x=0;lines++;}x+=w+gap;}
+        return lines*(int)Math.Round(25*dpi/96d);
     }
-    public static void Draw(Graphics graphics, Font font, IReadOnlyList<string> labels, Point origin, int width)
+    public static void Draw(Graphics graphics,Font font,IReadOnlyList<string> labels,Point origin,int width,int dpi=96)
     {
-        int x = origin.X, y = origin.Y;
-        using var emoji = new Font("Segoe UI Emoji", font.SizeInPoints, FontStyle.Regular);
-        foreach (string label in labels)
+        if(width<1)return;int x=origin.X,y=origin.Y;
+        int S(int value)=>(int)Math.Round(value*dpi/96d);
+        foreach(string raw in labels)
         {
-            int w = Math.Min(width, Width(label, font));
-            if (x > origin.X && x + w > origin.X + width) { x = origin.X; y += Line; }
-            var rect = new Rectangle(x, y, w, 21);
-            using var shape = new GraphicsPath();
-            shape.AddArc(rect.X, rect.Y, 4, 4, 180, 90); shape.AddArc(rect.Right - 4, rect.Y, 4, 4, 270, 90);
-            shape.AddArc(rect.Right - 4, rect.Bottom - 4, 4, 4, 0, 90); shape.AddArc(rect.X, rect.Bottom - 4, 4, 4, 90, 90); shape.CloseFigure();
-            using var background = new SolidBrush(Background(label)); graphics.FillPath(background, shape);
-            var state = graphics.Save(); graphics.SetClip(rect);
-            float cursor = x + 8;
-            foreach (var run in Runs(label))
-            {
-                var face = run.Emoji ? emoji : font;
-                var size = graphics.MeasureString(run.Text, face, PointF.Empty, StringFormat.GenericTypographic);
-                graphics.DrawString(run.Text, face, Brushes.White, new PointF(cursor, y + (21 - face.GetHeight(graphics)) / 2), StringFormat.GenericTypographic);
-                cursor += size.Width;
-            }
-            graphics.Restore(state); x += w + 5;
+            string text=DisplayText(raw);int w=Math.Min(width,Width(raw,font,dpi));
+            if(x>origin.X&&x+w>origin.X+width){x=origin.X;y+=S(25);}
+            var rect=new Rectangle(x,y,w,S(21));using var shape=UiTheme.Shape(rect,S(2));
+            using var background=new SolidBrush(Background(raw));graphics.FillPath(background,shape);
+            if(raw=="《被挂》"){using var pen=new Pen(Color.FromArgb(154,92,83));graphics.DrawPath(pen,shape);}
+            int cursor=x+S(7);string icon=Icon(raw);if(icon.Length>0){UiIcons.Draw(graphics,icon,new(cursor,y+S(4),S(13),S(13)),Foreground(raw));cursor+=S(19);}
+            using var ink=new SolidBrush(Foreground(raw));using var format=new StringFormat(StringFormat.GenericTypographic){FormatFlags=StringFormatFlags.NoWrap};
+            var state=graphics.Save();graphics.SetClip(rect);graphics.DrawString(text,font,ink,new PointF(cursor,y+(S(21)-font.GetHeight(graphics))/2),format);graphics.Restore(state);
+            x+=w+S(5);
         }
     }
 }

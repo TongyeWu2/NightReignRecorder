@@ -7,6 +7,8 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        if (args.Length>0 && args[0]=="--network-check") { Environment.Exit(BuiltinP2PProbe.Run(args)); return; }
+        if (args.Contains(BuiltinP2PWorker.Option, StringComparer.Ordinal)) { Environment.Exit(BuiltinP2PWorker.Run(args)); return; }
         if (args.Contains("--friend-query", StringComparer.Ordinal))
         {
             int result = SteamFriendQuery.RunHelper(args);

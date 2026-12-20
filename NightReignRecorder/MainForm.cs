@@ -10,6 +10,7 @@ public sealed partial class MainForm : Form
     readonly AppConfig config;
     readonly Blacklist blacklist;
     readonly SteamProfiles profiles;
+    readonly BuiltinP2PMonitor builtinP2P = new();
     readonly SessionEngine engine = new();
     SteamLogReader reader;
     readonly NotifyIcon tray = new();
@@ -18,12 +19,12 @@ public sealed partial class MainForm : Form
     readonly CancellationTokenSource stop = new();
     readonly Label toolStatus = Label(), connection = Label(), fileLabel = Label(), hotkeyLabel = Label(), result = Label();
     readonly DataGridView grid = new();
-    readonly Button record = Button("提醒评价当前对局");
     readonly Dictionary<string, string> names = [];
     readonly Dictionary<string, DateTime> attempts = [];
     readonly HashSet<string> resolving = [];
     SessionSnapshot snapshot = new("", [], false, "等待读取");
-    string selfId = "", signature = "";
+    string selfId = "", signature = "", steamLogIdentity = "";
+    DateTime lastSteamLogCheck;
     bool exiting, hotkeyRegistered;
     long lastTrigger;
     readonly bool minimized, smoke;
@@ -37,9 +38,9 @@ public sealed partial class MainForm : Form
         profiles = new(Path.Combine(data, "profile-cache.json"));
         reader = new(Path.Combine(config.SteamPath, "logs", "ipc_SteamClient.log"), engine);
         InitializeArchive();
-        Build();
+        BuildShell();
         timer.Tick += (_, _) => Poll();
-        tray.Icon = SystemIcons.Application; tray.Text = "黑夜君临队友记录"; tray.Visible = true;
+        tray.Icon = Icon; tray.Text = "黑夜君临队友记录"; tray.Visible = true;
         var menu = new ContextMenuStrip();
         menu.Items.Add(trayStatus); menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("显示主窗口", null, (_, _) => Restore());
@@ -50,12 +51,13 @@ public sealed partial class MainForm : Form
         menu.Items.Add("切换悬浮窗鼠标穿透", null, (_, _) => ToggleOverlayInput());
         menu.Items.Add("调整悬浮窗透明度", null, (_, _) => ChangeOverlayOpacity());
         menu.Items.Add("评价与历史", null, (_, _) => OpenHistory());
+        menu.Items.Add("软件更新", null, (_, _) => OpenUpdates());
         menu.Items.Add("退出程序", null, (_, _) => Exit()); tray.ContextMenuStrip = menu;
         tray.DoubleClick += (_, _) => Restore();
         Shown += async (_, _) =>
         {
             SetHotkey(config.Hotkey, config.Modifiers);
-            if (!smoke && config.EnableSteamIpcOnStart) EnableSteamLog();
+            // Poll enables IPC logging once per Steam process, including after a Steam restart.
             if (!smoke) { StartArchiveFeatures(); Poll(); timer.Start(); }
             if (minimized) Hide();
             if (smoke) await SmokeTest();
@@ -64,57 +66,6 @@ public sealed partial class MainForm : Form
         FormClosing += (_, e) => { if (!exiting) { e.Cancel = true; Hide(); Notify("已最小化到系统托盘，快捷键继续生效。"); } };
     }
     static Label Label() => new() { AutoSize = true, Margin = new Padding(8, 6, 8, 6) };
-    static Button Button(string text) => new() { Text = text, AutoSize = true, MinimumSize = new Size(130, 36), Margin = new Padding(5), FlatStyle = FlatStyle.System };
-    void Build()
-    {
-        Text = "黑夜君临队友档案（腾讯同步）"; Font = new Font("Microsoft YaHei UI", 10); StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(1220, 790); MinimumSize = new Size(960, 690); Icon = SystemIcons.Application;
-        BackColor = Color.FromArgb(246, 248, 251);
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new Padding(18) };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 80));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 75));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-        var header = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(30, 43, 61) };
-        header.Controls.Add(new Label { Text = "NIGHTREIGN  /  队友档案", ForeColor = Color.White, Font = new Font(Font.FontFamily, 20, FontStyle.Bold), AutoSize = true, Location = new Point(16, 8) });
-        header.Controls.Add(new Label { Text = "再次遇见，记得上一次配合 · 评价同步腾讯 · 按 \\ 提醒评价", ForeColor = Color.FromArgb(204, 217, 232), AutoSize = true, Location = new Point(18, 47) });
-        layout.Controls.Add(header, 0, 0);
-        var status = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        status.Controls.Add(toolStatus); status.Controls.Add(connection); layout.Controls.Add(status, 0, 1);
-        var info = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = false };
-        info.Controls.Add(fileLabel); info.Controls.Add(hotkeyLabel); layout.Controls.Add(info, 0, 2);
-        grid.Dock = DockStyle.Fill; grid.ReadOnly = true; grid.AllowUserToAddRows = false; grid.AllowUserToDeleteRows = false;
-        grid.MultiSelect = false; grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect; grid.RowHeadersVisible = false;
-        grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None; grid.BackgroundColor = Color.White; grid.BorderStyle = BorderStyle.None;
-        grid.RowTemplate.Height = 64; grid.ColumnHeadersHeight = 38; grid.EnableHeadersVisualStyles = false;
-        grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(225, 232, 240);
-        foreach (var title in new[] { "Steam 昵称", "SteamID64", "Steam 主页链接", "黑名单", "本局待评", "一起玩过", "评价 / 流派", "延迟", "游玩时长", "流派备注", "CE手动标注", "成分 / 提示", "Steam 好友" }) grid.Columns.Add(title, title);
-        int[] widths = [130, 175, 340, 70, 90, 190, 300, 85, 85, 120, 170, 280, 90];
-        for (int i = 0; i < widths.Length; i++) grid.Columns[i].Width = widths[i];
-        int[] order = [0, 12, 5, 6, 11, 7, 8, 9, 10, 1, 2, 3, 4]; for (int i = 0; i < order.Length; i++) grid.Columns[order[i]].DisplayIndex = i;
-        grid.Columns[9].Visible = false; grid.Columns[6].DefaultCellStyle.WrapMode = DataGridViewTriState.True;
-        grid.CellPainting += PaintHints;
-        grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) Open(SteamIds.Url((string)grid.Rows[e.RowIndex].Cells[1].Value)); };
-        layout.Controls.Add(grid, 0, 3);
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(0, 7, 0, 0) };
-        record.BackColor = Color.LightSteelBlue; record.Click += async (_, _) => await Record(); actions.Controls.Add(record);
-        Add(actions, "启动 SteamP2PInfo", StartTool);
-        Add(actions, "管理黑名单", ManageBlacklist); Add(actions, "将选中队友加入黑名单", BlacklistSelected);
-        Add(actions, "修改快捷键", ChangeHotkey);
-        Add(actions, "刷新队友列表", Poll); Add(actions, "标记为新一局", ResetSession);
-        Add(actions, "设置", Settings); AddArchiveButtons(actions); Add(actions, "退出程序", Exit); layout.Controls.Add(actions, 0, 4);
-        result.Text = "准备就绪。读取腾讯指定三表；本局评价按设置追加到“野排记录”。"; result.MaximumSize = new Size(1100, 58);
-        result.ForeColor = Color.FromArgb(30, 71, 107); layout.Controls.Add(result, 0, 5);
-        layout.Controls.Add(new Label { Text = "悬浮窗支持无边框/窗口化；延迟和时长读取 SteamP2PInfo 可访问的界面，读不到时显示 —。", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(8) }, 0, 6);
-        Controls.Add(layout); UpdateInfo();
-    }
-    static void Add(FlowLayoutPanel panel, string title, Action action)
-    {
-        var b = Button(title); b.Click += (_, _) => action(); panel.Controls.Add(b);
-    }
     void UpdateInfo()
     {
         int pending = archive.Snapshot.TencentUploads.Count(u => u.State is "pending" or "uncertain");
@@ -144,7 +95,8 @@ public sealed partial class MainForm : Form
         if (exiting) return;
         try
         {
-            toolStatus.Text = (IsRunning("SteamP2PInfo") ? P2PTelemetryAdapter.LastStatus : "SteamP2PInfo 未启动，延迟未知") + "；" + SteamFriendQuery.LastStatus;
+            if (!smoke) EnsureSteamLogging();
+            toolStatus.Text = builtinP2P.Status;
             selfId = DetectSelf(); engine.SelfId = selfId;
             var processes = Process.GetProcessesByName("nightreign"); string identity = ""; DateTime? start = null;
             try
@@ -158,6 +110,7 @@ public sealed partial class MainForm : Form
             finally { foreach (var p in processes) p.Dispose(); }
             int.TryParse(identity.Split('-')[0], out gamePid);
             Volatile.Write(ref snapshot, reader.Poll(identity, start));
+            if (!smoke) builtinP2P.Update(gamePid,selfId,snapshot.Ids,ArchiveKey(snapshot),config.ToolPath,config.SteamPath);
             connection.Text = snapshot.Status + (selfId == "" ? "" : "；本人：" + selfId);
             trayStatus.Text = snapshot.Status;
             connection.ForeColor = snapshot.Ready ? Color.FromArgb(38, 104, 75) : Color.FromArgb(140, 87, 20);
@@ -185,9 +138,11 @@ public sealed partial class MainForm : Form
         var selected = grid.SelectedRows.Count > 0 ? (string?)grid.SelectedRows[0].Cells[1].Value : null;
         grid.Rows.Clear(); foreach (var row in rows) grid.Rows.Add(row);
         foreach (DataGridViewRow row in grid.Rows) if ((string?)row.Cells[1].Value == selected) row.Selected = true;
+        RefreshDashboard();
     }
     Task Record(bool refresh = true)
     {
+        if (applyingUpdate) return Task.CompletedTask;
         if (refresh) Poll();
         var encounter = rounds.FinishNow(DateTime.UtcNow) ?? archive.NextPending();
         if (encounter == null) Notify("当前没有可评价的队友；联机结束后会主动提醒。");
@@ -198,7 +153,7 @@ public sealed partial class MainForm : Form
     {
         if (exiting) return;
         result.Text = DateTime.Now.ToString("HH:mm:ss") + "  " + text;
-        tray.ShowBalloonTip(4000, "黑夜君临队友记录", text.Length <= 250 ? text : text[..250], ToolTipIcon.Info);
+        if (!smoke) tray.ShowBalloonTip(4000, "黑夜君临队友记录", text.Length <= 250 ? text : text[..250], ToolTipIcon.Info);
         try
         {
             Directory.CreateDirectory(Path.Combine(data, "logs"));
@@ -212,9 +167,7 @@ public sealed partial class MainForm : Form
     }
     void StartTool()
     {
-        if (IsRunning("SteamP2PInfo")) { Notify("SteamP2PInfo 已经运行。请在原工具中确认已附加游戏。"); return; }
-        try { Process.Start(new ProcessStartInfo(config.ToolPath) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(config.ToolPath)!, Verb = "runas" }); }
-        catch (Exception ex) { Notify("无法启动 SteamP2PInfo：" + ex.Message); }
+        builtinP2P.Restart();Poll();Notify("内置延迟检测正在自动连接游戏。");
     }
     void Open(string target)
     {
@@ -222,7 +175,7 @@ public sealed partial class MainForm : Form
         catch (Exception ex) { Notify("无法打开：" + ex.Message); }
     }
     void SaveConfig() => JsonStore.Write(Path.Combine(data, "config.json"), config);
-    void ManageBlacklist() { using var f = new BlacklistForm(blacklist, profiles); f.ShowDialog(this); UpdateGrid(); }
+    void ManageBlacklist() { using var f = new BlacklistForm(blacklist, profiles); UiTheme.Apply(f); f.ShowDialog(this); UpdateGrid(); }
     void BlacklistSelected()
     {
         if (grid.SelectedRows.Count == 0) { Notify("请先选中一位当前队友。"); return; }
@@ -252,12 +205,12 @@ public sealed partial class MainForm : Form
     }
     void ChangeHotkey()
     {
-        using var f = new HotkeyForm(); if (f.ShowDialog(this) == DialogResult.OK) SetHotkey(f.SelectedKey, f.Modifiers);
+        using var f = new HotkeyForm(); UiTheme.Apply(f); if (f.ShowDialog(this) == DialogResult.OK) SetHotkey(f.SelectedKey, f.Modifiers);
     }
     void Settings()
     {
-        using var f = new SettingsForm(config); if (f.ShowDialog(this) != DialogResult.OK) return;
-        SaveConfig(); reader = new(Path.Combine(config.SteamPath, "logs", "ipc_SteamClient.log"), engine); Poll();
+        using var f = new SettingsForm(config); UiTheme.Apply(f); if (f.ShowDialog(this) != DialogResult.OK) return;
+        SaveConfig(); steamLogIdentity=""; reader = new(Path.Combine(config.SteamPath, "logs", "ipc_SteamClient.log"), engine); Poll();
     }
     protected override void WndProc(ref Message m)
     {
@@ -268,17 +221,17 @@ public sealed partial class MainForm : Form
         }
         base.WndProc(ref m);
     }
-    void Restore() { Show(); WindowState = FormWindowState.Normal; Activate(); }
+    void Restore() { Show(); WindowState = FormWindowState.Normal; if (!smoke) Activate(); }
     void Exit()
     {
-        exiting = true; timer.Stop(); stop.Cancel(); tray.Visible = false;
+        exiting = true; timer.Stop(); stop.Cancel(); builtinP2P.Dispose(); tray.Visible = false;
         CloseArchiveWindows();
         if (hotkeyRegistered) NativeHotkey.UnregisterHotKey(Handle, NativeHotkey.Id);
         Close();
     }
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { timer.Dispose(); tray.Dispose(); stop.Cancel(); }
+        if (disposing) { timer.Dispose(); tray.Dispose(); stop.Cancel(); builtinP2P.Dispose(); publicProfiles.Dispose(); }
         base.Dispose(disposing);
     }
     async Task SmokeTest()
@@ -303,7 +256,10 @@ public sealed partial class MainForm : Form
                 new("smoke-name-only", "", names[testA], "老队友评价", "野排记录", "https://docs.qq.com/sheet/DEMO", 10)
                     { ReviewText = "老队友评价", RoundKey = "smoke-1" }
             ]);
+            publicInfo[testA] = new(testA, names[testA], 1830, SteamHoursStatus.Available, SteamProfileVisibility.Public, SteamCommentsStatus.Closed, 3, 10, DateTime.UtcNow);
+            publicInfo[testB] = new(testB, names[testB], null, SteamHoursStatus.Private, SteamProfileVisibility.Private, SteamCommentsStatus.Unknown, null, null, DateTime.UtcNow);
             UpdateGrid();
+            overlay.UpdatePeers(DashboardPeers(), "进行中对局", 1); shellPreview?.Invalidate();
             if (HintLabels(archive.History(testA)).Length != 6 || HintLabels(archive.History(testB)).Length != 0) throw new Exception("条件成分或社区标签错误");
             if (!((string)grid.Rows[0].Cells[5].Value).Contains("野排 1 局（昵称）") || (string)grid.Rows[0].Cells[6].Value != "老队友评价") throw new Exception("昵称后备匹配未接入实际队友界面");
             if (grid.Rows.Count != 2 || (string)grid.Rows[1].Cells[3].Value != "是" || (string)grid.Rows[0].Cells[12].Value != "Steam 好友" || (string)grid.Rows[1].Cells[12].Value != "未确认" || (string)grid.Rows[0].Cells[7].Value != "45 ms") throw new Exception("队友列表或黑名单状态显示失败");
@@ -315,6 +271,7 @@ public sealed partial class MainForm : Form
             using var black = new BlacklistForm(blacklist, profiles);
             using var hotkeys = new HotkeyForm(); using var settings = new SettingsForm(config);
             SmokeArchive(testA, testB);
+            SmokeShellScreens();
             File.WriteAllText(Path.Combine(data, "gui-smoke-result.txt"), "PASS: GUI, two-player table, blacklist indicator, tray, hotkey registration, empty-session notification, close-to-tray, restore, history, pending review, overlay/review/prompt/Tencent forms, DPAPI credentials round-trip. No workbook written; no cloud requests.");
         }
         catch (Exception ex) { File.WriteAllText(Path.Combine(data, "gui-smoke-result.txt"), "FAIL: " + ex); Environment.ExitCode = 1; }

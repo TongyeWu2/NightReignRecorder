@@ -1,4 +1,4 @@
-param([switch]$SkipTests)
+﻿param([switch]$SkipTests)
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Push-Location -LiteralPath $projectRoot
@@ -13,7 +13,7 @@ try {
     if($LASTEXITCODE -ne 0) { throw 'Launcher publish failed.' }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'README.md') -Destination (Join-Path $projectRoot 'dist\NightReignRecorder\使用说明.md') -Force
     New-Item -ItemType Directory -Path (Join-Path $projectRoot 'dist\NightReignRecorder\notices') -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $projectRoot 'notices\NEA-LICENSE.txt') -Destination (Join-Path $projectRoot 'dist\NightReignRecorder\notices\NEA-LICENSE.txt') -Force
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'notices') -Filter '*-LICENSE.txt' -File | Copy-Item -Destination (Join-Path $projectRoot 'dist\NightReignRecorder\notices') -Force
     Write-Output 'Ready: dist\NightReignRecorder\NightReignRecorder.exe'
 }
 finally { Pop-Location }

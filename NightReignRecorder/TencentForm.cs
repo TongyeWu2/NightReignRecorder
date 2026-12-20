@@ -5,44 +5,55 @@ namespace NightReignRecorder;
 
 internal sealed class TencentForm : Form
 {
+    bool busy;
+    internal bool IsBusy => busy;
     public TencentForm(AppConfig config, string secretFile, Action saveConfig, Func<Task<string>> sync, Func<string>? retryUnknown = null)
     {
-        Text = "腾讯文档同步"; Font = new Font("Microsoft YaHei UI", 10); ClientSize = new Size(840, 590); StartPosition = FormStartPosition.CenterParent;
-        var settings = config.Tencent; var credentials = SecretStore.Load(secretFile);
-        TencentReviewLayout? reviewLayout = settings.ReviewLayout;
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 9, Padding = new Padding(18) };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 135)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        var intro = new Label { Text = "读取：野排记录、红黑榜、社区被挂的人。\n写入：将每局队友评价追加到“野排记录”，保留已有历史；其他表不写入。", AutoSize = true, MaximumSize = new Size(785, 70) };
-        layout.Controls.Add(intro, 0, 0); layout.SetColumnSpan(intro, 2);
-        TextBox Field(string name, string text, int row, bool secret = false)
+
+        Text="腾讯文档同步";Font=UiTheme.Body;ClientSize=new(940,660);MinimumSize=new(760,570);StartPosition=FormStartPosition.CenterParent;BackColor=UiTheme.Background;
+        var settings=config.Tencent;var credentials=SecretStore.Load(secretFile);
+        TencentReviewLayout? reviewLayout=settings.ReviewLayout;
+        var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Padding=new(12),BackColor=UiTheme.Background};
+        root.RowStyles.Add(new(SizeType.Percent,100));root.RowStyles.Add(new(SizeType.Absolute,55));
+        var columnsLayout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=Padding.Empty,BackColor=UiTheme.Background};
+        columnsLayout.ColumnStyles.Add(new(SizeType.Percent,54));columnsLayout.ColumnStyles.Add(new(SizeType.Percent,46));
+        var left=UiLayout.Section("共享文档","新评价逐局追加，保留所有过去记录。");
+        var right=UiLayout.Section("读取范围与同步","只读取三个指定工作表，其他表不读取。");right.Panel.Margin=Padding.Empty;
+        var url=new TextBox{Text=settings.DocumentUrl};left.Content.Controls.Add(UiLayout.Field("腾讯文档链接",url));
+        var authorized=UiTheme.Label(credentials?.PersonalToken.Length>0?"授权已在本机加密保存":"尚未完成腾讯文档授权",UiTheme.Small,credentials?.PersonalToken.Length>0?UiTheme.Good:UiTheme.Warning);
+        authorized.Height=25;authorized.AutoSize=false;left.Content.Controls.Add(authorized);
+        var authButtons=new FlowLayoutPanel{Height=78,WrapContents=true,BackColor=UiTheme.Surface,Margin=new(0,0,0,8)};
+        var authorize=new SlateButton{Text="浏览器授权",IconName="external-link",AutoSize=true,Margin=new(0,0,6,6)};
+        var complete=new SlateButton{Text="我已完成授权",IconName="check",AutoSize=true,Enabled=false,Margin=new(0,0,6,6)};
+        var doc=new SlateButton{Text="打开在线表格",IconName="arrow-up-right",AutoSize=true,Quiet=true,Margin=new(0,0,6,6)};
+        var columns=new SlateButton{Text="无表头列设置",IconName="sliders-horizontal",AutoSize=true,Quiet=true,Margin=new(0,0,6,6)};
+        authButtons.Controls.AddRange([authorize,complete,doc,columns]);left.Content.Controls.Add(authButtons);
+        var token=new TextBox{Text=credentials?.PersonalToken??"",UseSystemPasswordChar=true,PlaceholderText="仅在本机粘贴个人 Token"};
+        var tokenField=UiLayout.Field("个人 Token",token);tokenField.Visible=false;
+        var manual=new CheckBox{Text="手动填写个人 Token",AutoSize=false,Height=27,BackColor=UiTheme.Surface,ForeColor=UiTheme.Muted,Margin=new(0,0,0,5)};
+        manual.CheckedChanged+=(_,_)=>tokenField.Visible=manual.Checked;left.Content.Controls.Add(manual);left.Content.Controls.Add(tokenField);
+        var status=UiTheme.Label("新评价先保存在本机，断网时保留等待同步。\n红黑榜、社区被挂的人保持只读。\n无表头的记录表请先设置列位置。",UiTheme.Small,UiTheme.Muted);
+        status.AutoSize=false;status.Height=96;left.Content.Controls.Add(status);
+        foreach(var source in new[]{("野排记录","读取 / 追加"),("红黑榜","只读成分"),("社区被挂的人","只读标记")})
         {
-            layout.Controls.Add(new Label { Text = name, AutoSize = true, Margin = new Padding(4, 10, 4, 4) }, 0, row);
-            var box = new TextBox { Text = text, Dock = DockStyle.Fill, UseSystemPasswordChar = secret, Margin = new Padding(4, 8, 4, 8) };
-            layout.Controls.Add(box, 1, row); return box;
+            var row=new Panel{Height=42,BackColor=UiTheme.Surface,Margin=new(0,0,0,3)};
+            var name=UiTheme.Label(source.Item1,UiTheme.Small);name.Dock=DockStyle.Left;
+            var permission=UiTheme.Label(source.Item2,UiTheme.Caption,source.Item1=="野排记录"?UiTheme.Good:UiTheme.Muted);permission.Dock=DockStyle.Right;
+            row.Controls.Add(name);row.Controls.Add(permission);right.Content.Controls.Add(row);
         }
-        var url = Field("表格分享链接", settings.DocumentUrl, 1);
-        var token = Field("个人 Token", credentials?.PersonalToken ?? "", 2, true);
-        token.PlaceholderText = "推荐点击下方“浏览器授权”；也可在本机粘贴官方个人 Token";
-        var start = new CheckBox { Text = "每次启动工具时立即读取指定三个表", Checked = settings.RefreshOnStart, AutoSize = true };
-        var auto = new CheckBox { Text = "后台定期刷新", Checked = settings.AutoSync, AutoSize = true };
-        var seconds = new NumericUpDown { Minimum = 30, Maximum = 3600, Increment = 30, Value = Math.Clamp(settings.RefreshSeconds, 30, 3600), Width = 85 };
-        var interval = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill }; interval.Controls.AddRange([auto, seconds, new Label { Text = "秒", AutoSize = true, Padding = new Padding(0, 5, 0, 0) }]);
-        var upload = new CheckBox { Text = "保存新评价后立即追加到“野排记录”", Checked = settings.UploadReviews, AutoSize = true };
-        layout.Controls.Add(start, 1, 3); layout.Controls.Add(interval, 1, 4); layout.Controls.Add(upload, 1, 5);
-        var authButtons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        var authorize = new Button { Text = "浏览器授权", AutoSize = true, Height = 34 };
-        var complete = new Button { Text = "我已完成授权", AutoSize = true, Height = 34, Enabled = false };
-        var doc = new Button { Text = "打开在线表格", AutoSize = true, Height = 34 };
-        var columns = new Button { Text = "无表头列设置", AutoSize = true, Height = 34 };
-        authButtons.Controls.AddRange([authorize, complete, doc, columns]); layout.Controls.Add(authButtons, 1, 6);
-        var status = new Label { Text = "授权后点击“立即同步”。新评价先保存到本机，断网后可补传；旧历史不自动整批上传。\n无表头的“野排记录”可通过“无表头列设置”指定昵称、评价、Steam链接与对局序号列。其他列保持不动。", AutoSize = true, MaximumSize = new Size(785, 110), ForeColor = Color.DimGray };
-        layout.Controls.Add(status, 0, 7); layout.SetColumnSpan(status, 2);
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        var save = new Button { Text = "保存配置", AutoSize = true, Height = 34 };
-        var run = new Button { Text = "立即同步", AutoSize = true, Height = 34 };
-        var retry = new Button { Text = "核实后重试待确认评价", AutoSize = true, Height = 34, Enabled = retryUnknown != null };
-        buttons.Controls.AddRange([save, run, retry]); layout.Controls.Add(buttons, 0, 8); layout.SetColumnSpan(buttons, 2);
-        Controls.Add(layout);
+        var separator=new Panel{Height=1,BackColor=UiTheme.Border,Margin=new(0,5,0,13)};right.Content.Controls.Add(separator);
+        var start=new CheckBox{Text="启动时立即读取三个表",Checked=settings.RefreshOnStart,Height=30,BackColor=UiTheme.Surface,ForeColor=UiTheme.Text};
+        var policy=UiTheme.Label("后台不定时刷新，使用启动时读取的缓存。\n需要更新共享资料时，可点击「立即同步」。",UiTheme.Small,UiTheme.Muted);policy.AutoSize=false;policy.Height=60;
+        var upload=new CheckBox{Text="保存新评价后立即上传",Checked=settings.UploadReviews,Height=30,BackColor=UiTheme.Surface,ForeColor=UiTheme.Text};
+        right.Content.Controls.AddRange([start,upload,policy]);
+        var hint=UiTheme.Label("已手工记录的历史不会自动补传。\n在线结果不确定时，请先核实再重试。",UiTheme.Caption,UiTheme.Muted);hint.AutoSize=false;hint.Height=62;hint.Margin=new(0,12,0,0);right.Content.Controls.Add(hint);
+        columnsLayout.Controls.Add(left.Panel,0,0);columnsLayout.Controls.Add(right.Panel,1,0);root.Controls.Add(columnsLayout,0,0);
+        var buttons=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Padding=new(0,13,0,0),BackColor=UiTheme.Background};
+        var save=new SlateButton{Text="保存配置",IconName="check",AutoSize=true};
+        var run=new SlateButton{Text="立即同步",IconName="refresh-cw",Primary=true,AutoSize=true};
+        var retry=new SlateButton{Text="核实后重试待确认评价",IconName="info",Quiet=true,AutoSize=true,Enabled=retryUnknown!=null};
+        buttons.Controls.AddRange([run,save,retry]);root.Controls.Add(buttons,0,1);Controls.Add(root);UiTheme.Apply(this);
+
         void Save()
         {
             TencentMcpClient.DocumentKey(url.Text);
@@ -52,14 +63,14 @@ internal sealed class TencentForm : Form
             config.Tencent = new()
             {
                 DocumentUrl = url.Text.Trim(), AuthorName = settings.AuthorName, FileId = settings.FileId,
-                AutoSync = auto.Checked, RefreshOnStart = start.Checked, RefreshSeconds = (int)seconds.Value,
+                AutoSync = false, SyncPolicyVersion = 1, RefreshOnStart = start.Checked, RefreshSeconds = settings.RefreshSeconds,
                 UploadReviews = upload.Checked, ReadOnly = !upload.Checked, ReviewLayout = reviewLayout
             };
             saveConfig();
         }
-        bool busy = false; TencentBrowserAuth? flow = null;
+        busy = false; TencentBrowserAuth? flow = null;
         void Busy(bool value) { busy = value; buttons.Enabled = authButtons.Enabled = !value; }
-        save.Click += (_, _) => { try { Save(); status.Text = "配置已保存。勾选自动同步后，启动与保存评价时会按设置同步。"; } catch (Exception ex) { status.Text = ex.Message; } };
+        save.Click += (_, _) => { try { Save(); status.Text = "配置已保存。按设置在启动时读取、保存评价时上传，后台不定时刷新。"; } catch (Exception ex) { status.Text = ex.Message; } };
         run.Click += async (_, _) =>
         {
             if (busy) return; Busy(true); status.Text = "正在读取三个表并同步待上传评价…";

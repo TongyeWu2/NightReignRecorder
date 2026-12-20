@@ -4,6 +4,18 @@ namespace NightReignRecorder;
 
 public sealed partial class MainForm
 {
+    static void SmokeBuiltinProtocol()
+    {
+        string a=NightReignRecorder.Core.SteamIds.FromAccount(111), b=NightReignRecorder.Core.SteamIds.FromAccount(222);
+        var peer=new NightReignRecorder.Core.PeerTelemetry(a,45,Source:"内置 P2P · 链路估算",ReadUtc:DateTime.UtcNow,IsFriend:true);
+        var message=new BuiltinP2PResponse(1,"request","session",[peer],"内置已连接",true,true,1,1,1,1);
+        if(!BuiltinP2PMonitor.Valid(message,"request","session",[a]))throw new Exception("内置延迟有效响应被拒绝");
+        foreach(var invalid in new[]{message with{Nonce="other"},message with{SessionKey="old"},message with{Peers=[peer with{SteamId=b}]},
+            message with{Peers=[peer with{PingMs=double.NaN}]},message with{Peers=[peer with{PingMs=10001}]},
+            message with{Peers=[peer with{Source=null!}]},message with{Peers=[null!]},message with{Peers=[peer,peer]}})
+            if(BuiltinP2PMonitor.Valid(invalid,"request","session",[a]))throw new Exception("内置延迟无效响应未隔离");
+    }
+
     static void SmokeTelemetryParsing()
     {
         var flags = BindingFlags.Static | BindingFlags.NonPublic;

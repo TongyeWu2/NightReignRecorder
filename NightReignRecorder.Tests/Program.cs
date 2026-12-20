@@ -104,6 +104,26 @@ await Test("Persistent blacklist uses SteamID instead of nickname", () =>
     var reload=new Blacklist(path); Check(reload.Contains(a)&&reload.Entries[a].Note=="朋友","blacklist lost"); reload.Add(a,"new name","备注");
     Check(reload.Entries.Count==1,"nickname caused duplicate"); reload.Remove(a); Check(!new Blacklist(path).Contains(a),"remove not persisted"); return Task.CompletedTask;
 });
+
+await Test("Skipped two-player rounds never increase shared-play counts or upload", () =>
+{
+    string file=Path.Combine(Case("skip-count"),"archive.json");var store=new ArchiveStore(file);var now=DateTime.UtcNow;
+    var first=store.Observe("previous",[new(a,"A"),new(b,"B")],now);store.Finish("previous",now,"结束");
+    store.SaveReviews(first.Id,[new(Guid.NewGuid().ToString("N"),first.Id,a,"A","配合好","","","",null,store.AuthorId,"我",now)]);
+    var skipped=store.Observe("skipped",[new(a,"A"),new(b,"B")],now.AddMinutes(1));store.Finish("skipped",now.AddMinutes(2),"结束");
+    store.Skip(skipped.Id);
+    Check(store.History(a).Count==1&&store.History(b).Count==1,"Skipped game counted for one or both teammates");
+    Check(store.TencentQueue("https://docs.qq.com/sheet/DTEST_NIGHTREIGN").Length==0&&store.Snapshot.Reviews.All(r=>r.MatchId!=skipped.Id),"Skipped round generated upload or review");
+    var reload=new ArchiveStore(file);
+    Check(reload.History(a).Count==1&&reload.History(b).Count==1&&reload.Snapshot.Encounters.Single(e=>e.Id==skipped.Id).ReviewState=="skipped","Skipped count not durable");
+    var solo=reload.Observe("solo",[new(a,"A")],now.AddMinutes(3));reload.Skip(solo.Id);
+    Check(reload.History(a).Count==1,"One-player skipped round counted");
+    return Task.CompletedTask;
+});
+await Test("Steam SDK is discovered from installed game without external tool",()=>SteamSdkLocatorTests.Run(Path.Combine(output,"sdk-discovery")));
+await Test("Built-in P2P metadata matches only current peers and expires stale samples",()=>LegacyPingTests.Run());
+await Test("Steam public playtime, private/comment states and received award counts",()=>SteamProfileTests.Run(Path.Combine(output,"steam-profile")));
 await Test("Tencent GET-only protocol, exact title whitelist and safe identity matching",()=>TencentReadOnlyTests.Run(Path.Combine(output,"tencent-readonly")));
 await Test("Tencent startup refresh, append-only uploads, durable outbox and browser authorization",()=>TencentSyncTests.Run(Path.Combine(output,"tencent-sync")));
+await Test("GitHub updater validates downloads, protects paths and rolls back safely",()=>UpdateTests.Run(Path.Combine(output,"updates")));
 results.Add($"TOTAL {results.Count-failures} passed, {failures} failed"); Console.WriteLine(results[^1]); File.WriteAllLines(Path.Combine(output,"test-results.txt"),results); Environment.ExitCode=failures==0?0:1;
