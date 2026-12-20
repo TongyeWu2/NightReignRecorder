@@ -1,0 +1,26 @@
+**/bin/
+**/obj/
+dist/
+artifacts/
+test-output/
+.tools/
+**/config.json
+**/blacklist.json
+**/session-state.json
+**/profile-cache.json
+**/tencent-sync-status.json
+**/logs/
+**/encounters.json
+**/tencent-credentials.bin
+**/backups/
+*.bak
+*.tmp
+*.user
+*.suo
+.vs/
+# Legacy Excel implementation and machine-specific maintenance are not part of this release.
+NightReignRecorder.Core/ExcelWriter.cs
+NightReignRecorder.Core/Recorder.cs
+scripts/Verify-Excel.ps1
+scripts/Install-V23.ps1
+更新腾讯同步.cmd
