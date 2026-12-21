@@ -6,6 +6,8 @@ Windows 11 x64 队友悬浮窗工具。再次遇到队友时查看历史评价�
 
 ## 下载与安装（Windows 11 x64）
 
+给朋友安装时，可直接转发 [简明中文安装教程](docs/INSTALL-zh-CN.md) 和下面的 Release 压缩包。
+
 发布包自带 .NET 运行时，无需安装 Python、.NET SDK 或独立 SteamP2PInfo。需要本机已安装 Steam 和《艾尔登法环：黑夜君临》。
 
 1. 打开 [最新 Release](https://github.com/TongyeWu2/NightReignRecorder/releases/latest)，在 **Assets** 下载 **NightReignRecorder-V2.8.2-Windows-x64.zip**。以后下载对应新版 Windows x64 ZIP；GitHub 的 “Source code” 是源码，不能直接双击运行。
