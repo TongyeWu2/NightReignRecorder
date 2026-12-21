@@ -21,12 +21,15 @@ internal static class Program
         if (option >= 0 && option + 1 < args.Length) data = Path.GetFullPath(args[option + 1]);
         Directory.CreateDirectory(data);
         bool smoke = args.Contains("--smoke-test");
-        using var mutex = new Mutex(true, "Local\\NightReignRecorder-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(data.ToUpperInvariant())))[..16], out bool created);
-        if (!created) { MessageBox.Show("程序已经在后台运行，请双击系统托盘图标。", "黑夜君临队友记录"); return; }
+        using var mutex = new Mutex(false, "Local\\NightReignRecorder-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(data.ToUpperInvariant())))[..16]);
+        bool acquired;
+        try { acquired = mutex.WaitOne(0); } catch (AbandonedMutexException) { acquired = true; }
+        if (!acquired) { MessageBox.Show("程序已经在后台运行，请双击系统托盘图标。", "黑夜君临队友记录"); return; }
         Application.ThreadException += (_, e) => Report(data, e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Report(data, e.ExceptionObject as Exception ?? new Exception("未知错误"));
         try { Application.Run(new MainForm(data, args.Contains("--minimized"), smoke)); }
         catch (Exception ex) { Report(data, ex); if (smoke) Environment.ExitCode = 1; }
+        finally { mutex.ReleaseMutex(); }
     }
     static void Report(string data, Exception ex)
     {

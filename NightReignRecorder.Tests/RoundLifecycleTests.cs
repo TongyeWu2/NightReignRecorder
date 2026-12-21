@@ -4,6 +4,7 @@ internal static class RoundLifecycleTests
 {
     public static Task Run(string root)
     {
+        root = Path.Combine(root, "run-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         string a = SteamIds.FromAccount(11001), b = SteamIds.FromAccount(11002), c = SteamIds.FromAccount(11003);
         var now = new DateTime(2026, 12, 21, 4, 22, 3, DateTimeKind.Utc);

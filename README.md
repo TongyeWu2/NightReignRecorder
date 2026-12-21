@@ -8,7 +8,7 @@ Windows 11 x64 队友悬浮窗工具。再次遇到队友时查看历史评价�
 
 发布包自带 .NET 运行时，无需安装 Python、.NET SDK 或独立 SteamP2PInfo。需要本机已安装 Steam 和《艾尔登法环：黑夜君临》。
 
-1. 打开 [最新 Release](https://github.com/TongyeWu2/NightReignRecorder/releases/latest)，在 **Assets** 下载 **NightReignRecorder-V2.8.1-Windows-x64.zip**。以后下载对应新版 Windows x64 ZIP；GitHub 的 “Source code” 是源码，不能直接双击运行。
+1. 打开 [最新 Release](https://github.com/TongyeWu2/NightReignRecorder/releases/latest)，在 **Assets** 下载 **NightReignRecorder-V2.8.2-Windows-x64.zip**。以后下载对应新版 Windows x64 ZIP；GitHub 的 “Source code” 是源码，不能直接双击运行。
 2. **完整解压**到固定、有写入权限的目录，例如 `D:\Apps\NightReignRecorder\`。不要在压缩包内直接运行，也不要只取出一个 EXE。
 3. 解压后以下两个程序文件夹必须放在一起：
 
@@ -53,6 +53,8 @@ docs/
 下载或准备失败时当前版本继续运行；文件替换失败时会尝试恢复已替换的程序文件，备份也可用于手动恢复。下载暂存位于 `%LOCALAPPDATA%\NightReignRecorder\Updates\`，确认更新完成且更新器已退出后可自行清理旧缓存。程序文件备份不自动删除。
 
 ![软件更新窗口示例](docs/images/update.png)
+
+2.8.2 同时修复更新后单实例锁交接导致程序无法自动重启的问题。
 
 ### 从 2.5 / 2.7 等旧版本升级
 
@@ -184,7 +186,7 @@ JSON 使用临时文件和安全替换，保留 `.bak`。升级前退出工具�
 .\scripts\Build.ps1
 
 # 生成自带运行时的 Windows x64 ZIP 与 SHA-256 校验文件
-.\scripts\Publish-Release.ps1 -Version 2.8.1
+.\scripts\Publish-Release.ps1 -Version 2.8.2
 
 # 隔离 GUI 测试：示例数据，无真实腾讯写入
 .\scripts\Test-Gui.ps1

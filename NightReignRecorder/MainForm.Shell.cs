@@ -69,7 +69,7 @@ public sealed partial class MainForm
             button.AutoSize=false;button.AlignLeft=true;button.Size=new(155,42);button.Margin=new(0,3,0,3);nav.Controls.Add(button);navButtons[id]=button;
         }
         var start=UiTheme.Button("重新连接游戏",StartTool,"refresh-cw",quiet:true);start.Margin=new(0,18,0,0);nav.Controls.Add(start);
-        var sideFooter=UiTheme.Label("你的野排档案\n本机保存 · 腾讯同步\nv2.8.1  /  Slate",UiTheme.Caption,UiTheme.Muted);sideFooter.Dock=DockStyle.Bottom;sideFooter.AutoSize=false;sideFooter.Height=69;sideFooter.Padding=new(7,7,0,0);
+        var sideFooter=UiTheme.Label("你的野排档案\n本机保存 · 腾讯同步\nv2.8.2  /  Slate",UiTheme.Caption,UiTheme.Muted);sideFooter.Dock=DockStyle.Bottom;sideFooter.AutoSize=false;sideFooter.Height=69;sideFooter.Padding=new(7,7,0,0);
         sidebar.Controls.Add(nav);sidebar.Controls.Add(sideFooter);
         pageHost=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=UiTheme.Background,Padding=new(24,23,24,16)};
         pageHost.Resize+=(_,_)=>LayoutLive();workspace.Controls.Add(sidebar,0,0);workspace.Controls.Add(pageHost,1,0);root.Controls.Add(workspace,0,1);

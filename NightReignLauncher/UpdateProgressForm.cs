@@ -64,11 +64,13 @@ internal sealed class UpdateProgressForm:Form
             string data=Path.Combine(Path.GetFullPath(plan.InstallRoot),"NightReignRecorder")+Path.DirectorySeparatorChar;
             string mutexName="Local\\NightReignRecorder-"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(data.ToUpperInvariant())))[..16];
             // The async continuation owns this mutex until file replacement completes.
-            using var mutex=new Mutex(false,mutexName);
-            bool acquired;try{acquired=mutex.WaitOne(5000);}catch(AbandonedMutexException){acquired=true;}
-            if(!acquired)throw new IOException("记录工具再次启动，请关闭后重试。");
-            try{applied=await Task.Run(()=>UpdateInstaller.Apply(unpacked,plan.InstallRoot,message=>((IProgress<string>)feedback).Report(message)),stop.Token);}
-            finally{mutex.ReleaseMutex();}
+            using(var mutex=new Mutex(false,mutexName))
+            {
+                bool acquired;try{acquired=mutex.WaitOne(5000);}catch(AbandonedMutexException){acquired=true;}
+                if(!acquired)throw new IOException("记录工具再次启动，请关闭后重试。");
+                try{applied=await Task.Run(()=>UpdateInstaller.Apply(unpacked,plan.InstallRoot,message=>((IProgress<string>)feedback).Report(message)),stop.Token);}
+                finally{mutex.ReleaseMutex();}
+            }
             JsonStore.Write(resultFile,new{Success=true,Version=plan.TargetVersion,Backup=applied.BackupDirectory,applied.FilesCopied,PersonalDataUnchanged=true});
             status.Text="更新完成，正在重新启动记录工具…";
             if(!plan.NoRestart)Restart(expected);
