@@ -69,7 +69,7 @@ public sealed partial class MainForm : Form
     void UpdateInfo()
     {
         int pending = archive.Snapshot.TencentUploads.Count(u => u.State is "pending" or "uncertain");
-        fileLabel.Text = $"腾讯：野排记录 / 红黑榜 / 社区被挂的人  |  待同步评价 {pending} 条";
+        fileLabel.Text = $"腾讯：读取 {config.Tencent.ReadSheets.Count} 张表 · 写入 {config.Tencent.WriteSheetName}  |  待同步评价 {pending} 条";
         hotkeyLabel.Text = "快捷键：" + NativeHotkey.Display(config.Hotkey, config.Modifiers) + (hotkeyRegistered ? "（已注册）" : "（未注册，请重新设置）");
     }
     static string DetectSteam()

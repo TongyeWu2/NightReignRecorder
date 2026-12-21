@@ -12,6 +12,8 @@ public sealed class TencentSettings
     public bool UploadReviews { get; set; } = true;
     public int RefreshSeconds { get; set; } = 60;
     public TencentReviewLayout? ReviewLayout { get; set; }
+    public List<TencentReadSheet> ReadSheets { get; set; } = TencentWorksheets.Defaults();
+    public string WriteSheetName { get; set; } = TencentWorksheets.DefaultWriteSheet;
     public bool ReadOnly { get; set; } = true;
     public bool ApplyEventDrivenPolicy()
     {

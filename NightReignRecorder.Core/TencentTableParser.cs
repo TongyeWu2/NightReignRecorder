@@ -19,7 +19,7 @@ public static class TencentTableParser
             if (names.Length == 1 && ratings.Length == 1 && links.Length == 1 && new[] { names[0].Column, ratings[0].Column, links[0].Column }.Distinct().Count() == 3)
                 return new(row.Key, names[0].Column, ratings[0].Column, links[0].Column);
         }
-        if (layout != null && layout.DocumentKey == documentKey && table.Title == TencentMcpClient.Titles[0])
+        if (layout != null && layout.DocumentKey == documentKey && table.Title == layout.SheetName)
         {
             int[] required = [layout.NameColumn, layout.RatingColumn, layout.LinkColumn];
             var all = layout.SequenceColumn < 0 ? required : [.. required, layout.SequenceColumn];
@@ -30,21 +30,23 @@ public static class TencentTableParser
                 throw new InvalidDataException("在线 Steam 链接列与保存的列设置不一致，未写入任何评价。");
             return new(-1, layout.NameColumn, layout.RatingColumn, layout.LinkColumn, layout.SequenceColumn);
         }
-        throw new InvalidDataException("“野排记录”没有可识别表头。请在“列设置”中确认无表头列的位置；未修改在线表格。");
+        throw new InvalidDataException($"“{table.Title}”没有可识别表头。请在“列设置”中确认当前写入表的列位置；未修改在线表格。");
     }
-    public static TencentReadResult Parse(IEnumerable<TencentTable> tables, string source, TencentReviewLayout? layout = null)
+    public static TencentReadResult Parse(IEnumerable<TencentTable> tables, string source, TencentReviewLayout? layout = null, IEnumerable<TencentReadSheet>? selections = null)
     {
+        var selected = (selections ?? TencentWorksheets.Defaults()).ToDictionary(s => s.Name, StringComparer.Ordinal);
         var entries = new List<TencentSheetEntry>(); var read = new List<string>(); int unmatched = 0;
-        foreach (var table in tables.Where(t => TencentMcpClient.Titles.Contains(t.Title, StringComparer.Ordinal)))
+        foreach (var table in tables.Where(t => selected.ContainsKey(t.Title)))
         {
+            string role = selected[table.Title].Role;
             read.Add(table.Title);
             var groups = table.Cells.GroupBy(c => c.Row).OrderBy(g => g.Key).ToArray();
             var header = groups.FirstOrDefault(g => g.Key < 50 && (g.Any(c => Matches(c.Text, LinkHeaders))
                 || g.Any(c => Matches(c.Text, NameHeaders)) && g.Any(c => Matches(c.Text, RatingHeaders))
-                || table.Title == "红黑榜" && g.Any(c => Header(c.Text) == "成分")));
+                || role == TencentWorksheets.Compositions && g.Any(c => Header(c.Text) == "成分")));
             var labels = header?.ToDictionary(c => c.Column, c => Header(c.Text)) ?? [];
             int sequenceColumn = -1; string round = "";
-            if (header == null && table.Title == TencentMcpClient.Titles[0] && layout != null
+            if (header == null && table.Title == layout?.SheetName && role == TencentWorksheets.Reviews && layout != null
                 && layout.DocumentKey == TencentMcpClient.DocumentKey(source))
             {
                 var map = ReviewColumns(table, layout, layout.DocumentKey);
@@ -77,12 +79,13 @@ public static class TencentTableParser
                     source + "?tab=" + Uri.EscapeDataString(table.Id), row.Key + 1)
                 {
                     ReviewText = Clip(reviewText, 2000),
-                    RoundKey = table.Title == "野排记录" && round.Length > 0 ? table.Id + ":" + round : "",
-                    Compositions = table.Title == "红黑榜" ? PeerPresentation.SplitCompositions(composition) : []
+                    RoundKey = role == TencentWorksheets.Reviews && round.Length > 0 ? table.Id + ":" + round : "",
+                    Compositions = role == TencentWorksheets.Compositions ? PeerPresentation.SplitCompositions(composition) : [],
+                    Role = role
                 });
             }
         }
-        return new(entries.ToArray(), read.ToArray(), TencentMcpClient.Titles.Except(read).ToArray(), unmatched);
+        return new(entries.ToArray(), read.ToArray(), selected.Keys.Except(read, StringComparer.Ordinal).ToArray(), unmatched);
     }
     static string Clip(string value, int length) => value.Length <= length ? value : value[..(char.IsHighSurrogate(value[length - 1]) ? length - 1 : length)];
 }

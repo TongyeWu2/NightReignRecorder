@@ -135,7 +135,7 @@ public static class TencentSyncTests
                 Check(PeerPresentation.Evaluation(history) == "大剑 · 配合很好 · 愿意救援", "Build and rating not merged");
                 Check(PeerPresentation.Compositions(history).Length == 2 && !PeerPresentation.Compositions(history).Any(v => v.Contains("长评价")), "Red list exposed other columns");
                 Check(!PeerPresentation.CommunityMention(history) && PeerPresentation.Compositions(new(0,null,null)).Length == 0, "Missing sources produced labels");
-                var community = entry with { Key = "community", SourceSheet = "社区被挂的人", Compositions = [] };
+                var community = entry with { Key = "community", SourceSheet = "社区被挂的人", Role = TencentWorksheets.Community, Compositions = [] };
                 Check(PeerPresentation.CommunityMention(history with { DocumentNotes = [community] }), "Community match missing label");
                 var linkOnly = new TencentTable("COMM", "社区被挂的人", 10, 2, 2, 2,
                     [new(0,0,"名字",true), new(0,1,"Steam链接",true), new(1,0,"玩家",true),
@@ -276,12 +276,109 @@ public static class TencentSyncTests
         }
         finally { File.WriteAllLines(Path.Combine(directory, "sync-test-results.txt"), results); }
     }
+    public static async Task RunCustomWorksheets(string directory)
+    {
+        string root=Path.Combine(directory,"run-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
+        var custom=new TencentSettings{DocumentUrl=Url,WriteSheetName="评价归档",ReadSheets=[new("同行记录",TencentWorksheets.Reviews)]};
+        {
+            var server=new Server();server.SheetNames["PLAY"]="同行记录";server.SheetNames["RED"]="同行记录备份";
+            using var client=new TencentMcpClient(custom,Credentials,new Handler(server));
+            var read=await client.Read();
+            Check(read.ReadSheets.SequenceEqual(["同行记录"]) && read.Entries.Single().Role==TencentWorksheets.Reviews && server.ReadSheets.All(s=>s=="PLAY"),"Custom exact read selection fetched unrelated tables");
+            Check(read.MissingSheets.Length==0 && server.Mutations.Count==0,"Read selection mutated data");
+        }
+        {
+            var server=new Server();server.SheetNames["DEST"]="评价归档";server.WriteSheetId="DEST";
+            var store=new ArchiveStore(Path.Combine(root,"routes.json"));
+            var encounter=store.Observe("custom",[new(SteamIds.FromAccount(10001),"A")],DateTime.UtcNow);
+            var old=Review(encounter.Id,store.AuthorId);store.SaveReviews(encounter.Id,[old],Url);
+            var fresh=old with{Id=Guid.NewGuid().ToString("N"),Comment="新写入目标"};store.SaveReviews(encounter.Id,[fresh],Url,"评价归档");
+            var result=await TencentSyncCoordinator.Run(TencentSyncMode.ReviewSaved,custom,Credentials,store,handler:new Handler(server));
+            Check(result.Read==null && result.Uploaded==1 && result.Pending==0 && server.WriteTargets.All(s=>s=="DEST") && server.ReadSheets.All(s=>s=="DEST"),"Custom write routed to default/read-only table or refreshed references");
+            Check(store.TencentQueue(Url).Single().Review.Id==old.Id && store.TencentQueue(Url,"评价归档").Length==0,"Changing write sheet retargeted old queue");
+            var restored=new ArchiveStore(Path.Combine(root,"routes.json"));
+            Check(restored.Snapshot.TencentUploads.Single(u=>u.Review.Id==fresh.Id).TargetSheetName=="评价归档" && restored.TencentQueue(Url).Length==1,"Write target not durable");
+            server.WriteSheetId="PLAY";server.ReadSheets.Clear();server.WriteTargets.Clear();
+            await TencentSyncCoordinator.Run(TencentSyncMode.ReviewSaved,new TencentSettings{DocumentUrl=Url},Credentials,restored,handler:new Handler(server));
+            Check(restored.TencentQueue(Url).Length==0 && server.WriteTargets.All(s=>s=="PLAY"),"Switching back did not resume original destination");
+        }
+        {
+            var server=new Server();using var client=new TencentMcpClient(custom,Credentials,new Handler(server));
+            var error=await Fails(async()=>await client.Append(Review("missing","a"),false,()=>{}));
+            Check(error.Message.Contains("评价归档") && server.Mutations.Count==0 && server.ReadSheets.Count==0,"Missing configured writer fell back to default");
+        }
+        {
+            var store=new ArchiveStore(Path.Combine(root,"same-review-id.json"));var e=store.Observe("same-id",[new(SteamIds.FromAccount(10001),"A")],DateTime.UtcNow);
+            var review=Review(e.Id,store.AuthorId);store.SaveReviews(e.Id,[review],Url);store.SaveReviews(e.Id,[review],Url,"评价归档");
+            string key=TencentMcpClient.DocumentKey(Url);
+            store.BeginTencentUpload(key,review.Id,new("PLAY",3,0,1,3,4,11));
+            store.BeginTencentUpload(key,review.Id,new("DEST",3,0,1,3,4,77),"评价归档");
+            Check(store.TencentRoundSequence(key,e.Id)==11 && store.TencentRoundSequence(key,e.Id,"评价归档")==77,"Round sequence crossed sheet destination");
+            store.CompleteTencentUpload(key,review.Id,3,"评价归档");
+            Check(store.TencentQueue(Url).Single().State=="uncertain" && store.TencentQueue(Url,"评价归档").Length==0 && store.ConfirmTencentRetry(Url,"评价归档")==0,"Receipt/retry crossed same-ID destinations");
+            store.MarkTencentManuallyRecorded(key,[review.Id]);
+            Check(store.Snapshot.TencentUploads.Single(u=>u.TargetSheetName=="评价归档").State=="synced","Manual marker crossed destinations");
+        }
+        {
+            var server=new Server{WriteSheetId="DEST",LoseWriteReply=true};server.SheetNames["DEST"]="评价归档";
+            string path=Path.Combine(root,"custom-uncertain.json");var store=new ArchiveStore(path);var e=store.Observe("custom-lost",[new(SteamIds.FromAccount(10001),"A")],DateTime.UtcNow);
+            store.SaveReviews(e.Id,[Review(e.Id,store.AuthorId)],Url,"评价归档");
+            var first=await TencentSyncCoordinator.Run(TencentSyncMode.ReviewSaved,custom,Credentials,store,handler:new Handler(server));
+            Check(first.Uncertain==1 && store.TencentQueue(Url,"评价归档").Single().Plan?.SheetId=="DEST","Lost acknowledgement did not retain custom target plan");
+            var second=await TencentSyncCoordinator.Run(TencentSyncMode.ReviewSaved,custom,Credentials,new ArchiveStore(path),handler:new Handler(server));
+            Check(second.Uploaded==1 && second.Pending==0 && server.Mutations.Count(n=>n=="sheet.set_range_value")==1,"Custom destination retry duplicated a review");
+        }
+        {
+            var none=new TencentSettings{DocumentUrl=Url,ReadSheets=[],WriteSheetName="单独写入"};var server=new Server();
+            using var client=new TencentMcpClient(none,Credentials,new Handler(server));
+            var read=await client.Read();Check(read.ReadSheets.Length==0 && server.Handshakes==0,"Empty read selection made quota-consuming requests");
+        }
+        {
+            string id=SteamIds.FromAccount(10001),source="https://docs.qq.com/sheet/DTEST_NIGHTREIGN";
+            var bindings=new[]{new TencentReadSheet("同行记录",TencentWorksheets.Reviews),new("朋友印象",TencentWorksheets.Compositions),new("社区线索",TencentWorksheets.Community)};
+            TencentTable Table(string name,string key,string label,string value)=>new(key,name,10,3,2,3,
+                [new(0,0,"名字",true),new(0,1,label,true),new(0,2,"Steam链接",true),new(1,0,"玩家",true),new(1,1,value,true),new(1,2,SteamIds.Url(id),true)]);
+            var parsed=TencentTableParser.Parse([Table("同行记录","H","评价","很稳"),Table("朋友印象","C","成分","神人，CE"),Table("社区线索","M","备注","不应直接显示的详情"),Table("其他表","S","评价","不能读")],source,selections:bindings);
+            var store=new ArchiveStore(Path.Combine(root,"roles.json"));store.ReplaceDocumentEntries(parsed.Entries,bindings);
+            var history=store.History(id);
+            Check(parsed.Entries.Length==3 && history.DocumentGameCount==1 && PeerPresentation.Evaluation(history)=="很稳" && PeerPresentation.Compositions(history).SequenceEqual(["神人","CE"]) && PeerPresentation.CommunityMention(history),"Custom names broke evaluation/count/tags");
+            var local=store.Observe("local",[new(id,"玩家")],DateTime.UtcNow);
+            store.ReconcileDocumentCache(new TencentSettings{DocumentUrl=Url,ReadSheets=[new("同行记录",TencentWorksheets.Community)]});
+            Check(store.History(id).DocumentGameCount==0 && store.Snapshot.DocumentEntries.Count==1 && PeerPresentation.CommunityMention(store.History(id)) && store.Find(local.Key)!=null,"Selection changes kept unrelated cache or removed local game");
+            store.ReconcileDocumentCache(new TencentSettings{DocumentUrl="https://docs.qq.com/sheet/ANOTHER",ReadSheets=bindings.ToList()});
+            Check(store.Snapshot.DocumentEntries.Count==0 && store.Find(local.Key)!=null,"Cache crossed document destination");
+            var layout=new TencentReviewLayout{DocumentKey="DTEST_NIGHTREIGN",SheetName="评价归档",NameColumn=0,RatingColumn=2,LinkColumn=4};
+            var bare=new TencentTable("W","评价归档",100,5,1,5,[new(0,0,"玩家",true),new(0,2,"好",true),new(0,4,SteamIds.Url(id),true)]);
+            Check(TencentTableParser.ReviewColumns(bare,layout,"DTEST_NIGHTREIGN").Link==4,"Custom headerless mapping ignored");
+            await Fails(()=>{TencentTableParser.ReviewColumns(bare with{Title="另一个表"},layout,"DTEST_NIGHTREIGN");return Task.CompletedTask;});
+            var bareRead=TencentTableParser.Parse([bare],source,layout,[new("评价归档",TencentWorksheets.Reviews)]);
+            Check(bareRead.Entries.Single().ReviewText=="好","Custom headerless read lost evaluation");
+        }
+        {
+            var defaults=JsonSerializer.Deserialize<TencentSettings>("{}",JsonStore.Options)!;
+            Check(defaults.ReadSheets.SequenceEqual(TencentWorksheets.Defaults()) && defaults.WriteSheetName=="野排记录" && JsonSerializer.Deserialize<TencentReviewLayout>("{}",JsonStore.Options)!.SheetName=="野排记录","Legacy config/layout defaults changed");
+            var store=new ArchiveStore(Path.Combine(root,"legacy-queue.json"));var e=store.Observe("old",[new(SteamIds.FromAccount(10001),"A")],DateTime.UtcNow);
+            store.SaveReviews(e.Id,[Review(e.Id,store.AuthorId)],Url);
+            var json=System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(store.Snapshot,JsonStore.Options))!;
+            json["Version"]=2;
+            json["TencentUploads"]![0]!.AsObject().Remove("TargetSheetName");File.WriteAllText(Path.Combine(root,"legacy-queue.json"),json.ToJsonString());
+            var old=new ArchiveStore(Path.Combine(root,"legacy-queue.json"));Check(old.TencentQueue(Url).Length==1 && old.TencentQueue(Url,"评价归档").Length==0,"Legacy pending review changed destination");
+            Check(old.Snapshot.Version==3 && Directory.GetFiles(root,"legacy-queue.json.v2-before-v3-*.bak").Length==1 && JsonStore.Read(Path.Combine(root,"legacy-queue.json"),()=>new ArchiveData()).Version==3,"Legacy archive migration did not back up and persist v3");
+            foreach(var invalid in new[]{new TencentSettings{DocumentUrl=Url,WriteSheetName=" "},new(){DocumentUrl=Url,ReadSheets=[new("同名",TencentWorksheets.Reviews),new("同名",TencentWorksheets.Community)]},new(){DocumentUrl=Url,ReadSheets=[new("测试","wrong")]}})
+            {
+                var server=new Server();await Fails(()=>{using var client=new TencentMcpClient(invalid,Credentials,new Handler(server));return Task.CompletedTask;});Check(server.Handshakes==0,"Invalid selection contacted server");
+            }
+        }
+    }
     sealed class Server
     {
         public Dictionary<(int Row, int Col), string> Cells = [];
         public HashSet<(int Row, int Col)> NumericCells = [];
         public int Width = 4;
         public List<string> Mutations = [], ReadSheets = [], WrittenTypes = [];
+        public List<string> WriteTargets = [];
+        public string WriteSheetId = "PLAY";
+        public Dictionary<string,string> SheetNames = new() { ["PLAY"]="野排记录", ["RED"]="红黑榜", ["COMM"]="社区被挂的人", ["SECRET"]="其他表" };
         public Dictionary<int, string> Links = [], DisplayTexts = [];
         public bool LoseWriteReply, FailRead, Denied, BusinessDenied, OccupyDestination, SessionChecked;
         public bool BareToolNames = true, NonemptyReferenceSheets;
@@ -326,7 +423,7 @@ public static class TencentSyncTests
                     if (server.BusinessDenied) payload = new { ret = 400006, msg = Token };
                     else if (name == "sheet.get_sheet_info")
                     {
-                        payload = new { sheets = new[] { ("PLAY", "野排记录"), ("RED", "红黑榜"), ("COMM", "社区被挂的人"), ("SECRET", "其他表") }.Select(s => new { sheet_id = s.Item1, sheet_name = s.Item2, sheet_type = "worksheet", row_count = 1000, col_count = 26, used_range = new { row_count = s.Item1 == "PLAY" ? server.Cells.Keys.Max(k => k.Row) + 1 : server.NonemptyReferenceSheets ? 1 : 0, col_count = s.Item1 == "PLAY" ? server.Width : server.NonemptyReferenceSheets ? server.Width : 0 } }) };
+                        payload = new { sheets = server.SheetNames.Select(s => new { sheet_id = s.Key, sheet_name = s.Value, sheet_type = "worksheet", row_count = 1000, col_count = 26, used_range = new { row_count = s.Key == server.WriteSheetId ? server.Cells.Keys.Max(k => k.Row) + 1 : server.NonemptyReferenceSheets ? 1 : 0, col_count = s.Key == server.WriteSheetId ? server.Width : server.NonemptyReferenceSheets ? server.Width : 0 } }) };
                     }
                     else if (name == "sheet.get_cell_data")
                     {
@@ -338,7 +435,7 @@ public static class TencentSyncTests
                     }
                     else
                     {
-                        Check(args.GetProperty("sheet_id").GetString() == "PLAY", "Wrote non-review table"); server.BeforeMutation?.Invoke(); server.Mutations.Add(name);
+                        Check(args.GetProperty("sheet_id").GetString() == server.WriteSheetId, "Wrote non-target table"); server.BeforeMutation?.Invoke(); server.Mutations.Add(name); server.WriteTargets.Add(args.GetProperty("sheet_id").GetString()!);
                         if (name == "sheet.set_range_value")
                         {
                             foreach (var value in args.GetProperty("values").EnumerateArray())

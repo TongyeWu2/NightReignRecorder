@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>NightReignLauncher</AssemblyName>
-    <Version>2.8.2</Version>
+    <Version>2.9.0</Version>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../NightReignRecorder.Core/NightReignRecorder.Core.csproj" /></ItemGroup>
 </Project>

@@ -24,6 +24,8 @@ public sealed class TencentMcpClient : IDisposable
     readonly HttpClient http;
     readonly string fileId, source;
     readonly TencentReviewLayout? layout;
+    readonly TencentReadSheet[] readSheets;
+    readonly string writeSheetName;
     readonly SemaphoreSlim gate = new(1);
     HashSet<string>? tools;
     int requestId;
@@ -41,6 +43,7 @@ public sealed class TencentMcpClient : IDisposable
     public TencentMcpClient(TencentSettings settings, TencentCredentials credentials, HttpMessageHandler? handler = null)
     {
         fileId = DocumentKey(settings.DocumentUrl); source = "https://docs.qq.com/sheet/" + fileId; layout = settings.ReviewLayout;
+        readSheets = TencentWorksheets.Validate(settings); writeSheetName = settings.WriteSheetName;
         string token = credentials.PersonalToken;
         if (string.IsNullOrWhiteSpace(token) || token.Length > 8192 || token.Any(c => c < 33 || c > 126))
             throw new ArgumentException("请先在本机完成腾讯文档浏览器授权。");
@@ -130,7 +133,7 @@ public sealed class TencentMcpClient : IDisposable
     async Task Initialize(CancellationToken ct)
     {
         if (tools != null) return;
-        var init = await Rpc("initialize", new { protocolVersion = "2025-03-26", capabilities = new { }, clientInfo = new { name = "NightReignRecorder", version = "2.6.0" } }, ct);
+        var init = await Rpc("initialize", new { protocolVersion = "2025-03-26", capabilities = new { }, clientInfo = new { name = "NightReignRecorder", version = "2.9.0" } }, ct);
         string version = Text(init, "protocolVersion");
         if (version is not ("2025-03-26" or "2024-11-05" or "2025-06-18")) throw new InvalidDataException("腾讯 MCP 协议版本暂不受支持。");
         http.DefaultRequestHeaders.Add("MCP-Protocol-Version", version);
@@ -181,13 +184,14 @@ public sealed class TencentMcpClient : IDisposable
     internal static string Text(JsonElement value, string field) => value.ValueKind == JsonValueKind.Object && value.TryGetProperty(field, out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() ?? "" : "";
     async Task<List<TencentTable>> Tables(bool onlyReviews, CancellationToken ct)
     {
+        if (!onlyReviews && readSheets.Length == 0) return [];
         var info = await Call("sheet.get_sheet_info", new { file_id = fileId }, ct);
         if (!info.TryGetProperty("sheets", out var list) || list.ValueKind != JsonValueKind.Array || list.GetArrayLength() > 1000) throw new InvalidDataException("腾讯未返回子表信息。");
         var tables = new List<TencentTable>(); var names = new HashSet<string>(); var ids = new HashSet<string>();
         foreach (var item in list.EnumerateArray())
         {
             string title = Text(item, "sheet_name"), id = Text(item, "sheet_id");
-            if (!(onlyReviews ? title == Titles[0] : Titles.Contains(title, StringComparer.Ordinal))) continue;
+            if (!(onlyReviews ? title == writeSheetName : readSheets.Any(s => s.Name == title))) continue;
             if (!names.Add(title) || !Regex.IsMatch(id, @"\A[A-Za-z0-9_-]{1,180}\z") || !ids.Add(id) || Text(item, "sheet_type") is not ("worksheet" or "")) throw new InvalidDataException("目标表名称、类型或 ID 无效。");
             int rows = Integer(item, "row_count", 1_048_576), cols = Integer(item, "col_count", 16384);
             bool used = item.TryGetProperty("used_range", out var area) && area.ValueKind == JsonValueKind.Object;
@@ -232,7 +236,7 @@ public sealed class TencentMcpClient : IDisposable
     public async Task<TencentReadResult> Read(CancellationToken ct = default)
     {
         await gate.WaitAsync(ct);
-        try { readBytes = 0; return TencentTableParser.Parse(await Tables(false, ct), source, layout); }
+        try { readBytes = 0; return TencentTableParser.Parse(await Tables(false, ct), source, layout, readSheets); }
         finally { gate.Release(); }
     }
     public async Task<TencentUploadReceipt> Append(ReviewEvent review, bool uncertain, Action beforeWrite, CancellationToken ct = default,
@@ -245,7 +249,7 @@ public sealed class TencentMcpClient : IDisposable
         try
         {
             readBytes = 0;
-            var table = (await Tables(true, ct)).SingleOrDefault() ?? throw new InvalidDataException("没有找到“野排记录”工作表。");
+            var table = (await Tables(true, ct)).SingleOrDefault() ?? throw new InvalidDataException($"没有找到写入工作表“{writeSheetName}”，未修改在线表格。");
             var map = TencentTableParser.ReviewColumns(table, layout, fileId);
             string rating = ReviewText.Format(review), profile = SteamIds.Url(review.SteamId);
             string marker = "[NR评价:" + review.Id + "]";
@@ -325,7 +329,7 @@ public sealed class TencentMcpClient : IDisposable
         try
         {
             readBytes = 0;
-            var table = (await Tables(true, ct)).SingleOrDefault() ?? throw new InvalidDataException("没有找到“野排记录”。");
+            var table = (await Tables(true, ct)).SingleOrDefault() ?? throw new InvalidDataException($"没有找到写入工作表“{writeSheetName}”。");
             var map = TencentTableParser.ReviewColumns(table, layout, fileId);
             var changes = table.Cells.Where(c => c.Column == map.Rating && c.IsText)
                 .Select(c => new TencentTextChange(table.Id, c.Row + 1, c.Column, c.Text, ReviewText.Clean(c.Text)))

@@ -11,13 +11,15 @@ public sealed record TencentSheetEntry(string Key, string SteamId, string Name, 
     public string ReviewText { get; init; } = "";
     public string[] Compositions { get; init; } = [];
     public string RoundKey { get; init; } = "";
+    public string Role { get; init; } = "";
 }
 public sealed record TencentReadResult(TencentSheetEntry[] Entries, string[] ReadSheets, string[] MissingSheets, int UnmatchedRows);
 
-/// <summary>Reads only the three permitted ordinary Tencent Docs worksheets using official GET APIs.</summary>
+/// <summary>Reads only explicitly selected ordinary Tencent Docs worksheets using official GET APIs.</summary>
 public sealed class TencentReadOnlyClient : IDisposable
 {
-    static readonly string[] AllowedTitles = ["野排记录", "红黑榜", "社区被挂的人"];
+    readonly string[] allowedTitles;
+    readonly TencentReadSheet[] readSheets;
     const int MaxRows = 20_000, MaxColumns = 200, MaxResponseBytes = 8 * 1024 * 1024;
     const long MaxTotalBytes = 64L * 1024 * 1024;
     static readonly HashSet<string> IdentityHeaders = new(StringComparer.Ordinal)
@@ -39,6 +41,8 @@ public sealed class TencentReadOnlyClient : IDisposable
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(credentials);
+        readSheets = TencentWorksheets.Validate(settings);
+        allowedTitles = readSheets.Select(s => s.Name).ToArray();
         configuredFileId = settings.FileId?.Trim() ?? "";
         if (configuredFileId.Length != 0 && !ValidId(configuredFileId, true))
             throw new ArgumentException("腾讯文档 FileID 格式无效。");
@@ -136,6 +140,7 @@ public sealed class TencentReadOnlyClient : IDisposable
 
     public async Task<TencentReadResult> Read(CancellationToken ct = default)
     {
+        if (allowedTitles.Length == 0) return new([], [], [], 0);
         await gate.WaitAsync(ct);
         try
         {
@@ -164,7 +169,7 @@ public sealed class TencentReadOnlyClient : IDisposable
             {
                 if (property.ValueKind != JsonValueKind.Object) throw new InvalidDataException("腾讯文档工作表列表格式无效。");
                 var title = String(property, "title");
-                if (!AllowedTitles.Contains(title, StringComparer.Ordinal)) continue;
+                if (!allowedTitles.Contains(title, StringComparer.Ordinal)) continue;
                 if (!allowed.TryAdd(title, property.Clone())) throw new InvalidDataException("腾讯文档存在重复的目标工作表名称，已停止读取。");
                 var id = String(property, "sheetId");
                 if (!ValidId(id) || !sheetIds.Add(id)) throw new InvalidDataException("腾讯文档目标工作表 ID 无效或重复。");
@@ -172,7 +177,7 @@ public sealed class TencentReadOnlyClient : IDisposable
             var entries = new List<TencentSheetEntry>();
             var readSheets = new List<string>();
             int unmatched = 0;
-            foreach (var title in AllowedTitles)
+            foreach (var title in allowedTitles)
             {
                 if (!allowed.TryGetValue(title, out var property)) continue;
                 ct.ThrowIfCancellationRequested();
@@ -210,6 +215,7 @@ public sealed class TencentReadOnlyClient : IDisposable
                             { name = row.Cells[i].LinkName.Length != 0 ? row.Cells[i].LinkName : row.Cells[i].Text; break; }
                     if (name.Length == 0) name = row.Cells.Select(c => c.LinkName).FirstOrDefault(n => n.Length != 0) ?? "";
                     var pairs = new List<string>();
+                    var ratings = new List<string>(); var compositions = new List<string>();
                     for (int i = 0; i < row.Cells.Length; i++)
                     {
                         var cell = row.Cells[i];
@@ -217,14 +223,17 @@ public sealed class TencentReadOnlyClient : IDisposable
                         string label = header != null && i < header.Cells.Length ? header.Cells[i].Text : "";
                         if (IdentityHeaders.Contains(Normalize(label)) || NameHeaders.Contains(Normalize(label))) continue;
                         pairs.Add((label.Length == 0 ? Column(i) + "列" : Clip(label, 80)) + "：" + cell.Text);
+                        if (Normalize(label) is "评价" or "队友评价" or "本局评价" or "rating") ratings.Add(ReviewText.Clean(cell.Text));
+                        if (label.Trim() == "成分") compositions.Add(cell.Text);
                     }
-                    if (pairs.Count == 0) { unmatched++; continue; }
                     entries.Add(new($"tencent:{fileId}:{sheetId}:{row.Number}:{ids[0]}", ids[0], Clip(name, 200),
-                        Clip(string.Join("；", pairs), 2000), title, sourceUrl, row.Number));
+                        Clip(string.Join("；", pairs), 2000), title, sourceUrl, row.Number)
+                    { ReviewText = Clip(string.Join("；", ratings), 2000), Compositions = PeerPresentation.SplitCompositions(string.Join("，", compositions)) });
                 }
                 readSheets.Add(title);
             }
-            return new(entries.ToArray(), readSheets.ToArray(), AllowedTitles.Where(t => !allowed.ContainsKey(t)).ToArray(), unmatched);
+            var attributed = entries.Select(e => e with { Role = this.readSheets.Single(s => s.Name == e.SourceSheet).Role }).ToArray();
+            return new(attributed, readSheets.ToArray(), allowedTitles.Where(t => !allowed.ContainsKey(t)).ToArray(), unmatched);
         }
         finally { gate.Release(); }
     }

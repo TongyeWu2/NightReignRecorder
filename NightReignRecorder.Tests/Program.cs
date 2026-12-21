@@ -84,7 +84,7 @@ await Test("Read-only document cache admits exactly three titles and preserves l
 {
     var store=new ArchiveStore(Path.Combine(Case("cache"),"archive.json")); var e=store.Observe("live",[new(a,"A")],DateTime.UtcNow);
     string url="https://docs.qq.com/sheet/DTEST_NIGHTREIGN?tab=BB08J2";
-    var accepted=new TencentSheetEntry("one",a,"A","评价：配合好","野排记录",url,2);
+    var accepted=new TencentSheetEntry("one",a,"A","评价：配合好","野排记录",url,2){Role=TencentWorksheets.Reviews};
     var ignored=accepted with {Key="two",SourceSheet="其他表"};
     Check(store.ReplaceDocumentEntries([accepted,ignored])==1 && store.History(a).DocumentNotes.Single()==accepted,"non-whitelisted data cached");
     Check(store.History(a).Count==1 && store.Find(e.Key)!=null,"remote source changed local rounds");
@@ -129,5 +129,6 @@ await Test("Built-in P2P metadata matches only current peers and expires stale s
 await Test("Steam public playtime, private/comment states and received award counts",()=>SteamProfileTests.Run(Path.Combine(output,"steam-profile")));
 await Test("Tencent GET-only protocol, exact title whitelist and safe identity matching",()=>TencentReadOnlyTests.Run(Path.Combine(output,"tencent-readonly")));
 await Test("Tencent startup refresh, append-only uploads, durable outbox and browser authorization",()=>TencentSyncTests.Run(Path.Combine(output,"tencent-sync")));
+await Test("Custom Tencent read/write sheets, role mappings and isolated upload destinations",()=>TencentSyncTests.RunCustomWorksheets(Path.Combine(output,"custom-worksheets")));
 await Test("GitHub updater validates downloads, protects paths and rolls back safely",()=>UpdateTests.Run(Path.Combine(output,"updates")));
 results.Add($"TOTAL {results.Count-failures} passed, {failures} failed"); Console.WriteLine(results[^1]); File.WriteAllLines(Path.Combine(output,"test-results.txt"),results); Environment.ExitCode=failures==0?0:1;

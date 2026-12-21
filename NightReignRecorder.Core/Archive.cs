@@ -19,7 +19,7 @@ public sealed class Encounter
 }
 public sealed class ArchiveData
 {
-    public int Version { get; set; } = 2;
+    public int Version { get; set; } = 3;
     public string InstallationId { get; set; } = Guid.NewGuid().ToString("N");
     public List<Encounter> Encounters { get; set; } = [];
     public List<ReviewEvent> Reviews { get; set; } = [];
@@ -44,7 +44,15 @@ public sealed partial class ArchiveStore
     public ArchiveStore(string path)
     {
         this.path = path; state = JsonStore.Read(path, () => new ArchiveData());
-        if (state.Version != 2 || !Guid.TryParse(state.InstallationId, out _)) throw new InvalidDataException("不支持的历史档案版本，原文件未覆盖。");
+        if (state.Version is not (2 or 3) || !Guid.TryParse(state.InstallationId, out _)) throw new InvalidDataException("不支持的历史档案版本，原文件未覆盖。");
+        if (state.Version == 2)
+        {
+            // Older programs reject v3 instead of ignoring worksheet destinations and
+            // accidentally sending custom-table queues to their hard-coded default.
+            File.Copy(path, path + ".v2-before-v3-" + Guid.NewGuid().ToString("N") + ".bak", false);
+            state.Version = 3;
+            JsonStore.Write(path, state);
+        }
     }
     static T Clone<T>(T value) => System.Text.Json.JsonSerializer.Deserialize<T>(System.Text.Json.JsonSerializer.Serialize(value, JsonStore.Options), JsonStore.Options)!;
     public ArchiveData Snapshot { get { lock (gate) return Clone(state); } }
@@ -68,7 +76,7 @@ public sealed partial class ArchiveStore
         lock (gate)
         {
             var matched = HistoryMatcher.Match(state.DocumentEntries, id, name);
-            int documentGames = matched.Entries.Where(e => e.SourceSheet == "野排记录").Select(e => e.RoundKey.Length > 0 ? e.RoundKey : e.Key).Distinct(StringComparer.Ordinal).Count();
+            int documentGames = matched.Entries.Where(e => TencentWorksheets.RoleOf(e) == TencentWorksheets.Reviews).Select(e => e.RoundKey.Length > 0 ? e.RoundKey : e.Key).Distinct(StringComparer.Ordinal).Count();
             return new PeerHistory(state.Encounters.Count(e => e.ReviewState != "skipped" && e.Key != excludeMatchKey && e.Players.Any(p => p.SteamId == id)),
                 state.Reviews.Where(r => r.SteamId == id).OrderByDescending(r => r.UpdatedUtc).FirstOrDefault(),
                 state.SharedReviews.Where(r => r.SteamId == id && r.AuthorId != state.InstallationId).OrderByDescending(r => r.UpdatedUtc).FirstOrDefault())
@@ -107,10 +115,11 @@ public sealed partial class ArchiveStore
         return count;
     }
     public void Skip(string id) => Change(s => s.Encounters.Single(e => e.Id == id).ReviewState = "skipped");
-    public void SaveReviews(string matchId, IEnumerable<ReviewEvent> reviews, string? tencentDocumentUrl = null)
+    public void SaveReviews(string matchId, IEnumerable<ReviewEvent> reviews, string? tencentDocumentUrl = null, string writeSheetName = TencentWorksheets.DefaultWriteSheet)
     {
         var input = reviews.ToArray();
         string? target = tencentDocumentUrl == null ? null : TencentMcpClient.DocumentKey(tencentDocumentUrl);
+        if (target != null) TencentWorksheets.ValidateName(writeSheetName);
         if (input.Length == 0 || input.Any(r => !SteamIds.Valid(r.SteamId) || r.MatchId != matchId || r.AuthorId != AuthorId || r.Comment.Length > 2000 || r.Build.Length > 100 || r.CeNote.Length > 100)) throw new InvalidDataException("评价数据无效。");
         Change(s =>
         {
@@ -124,8 +133,8 @@ public sealed partial class ArchiveStore
             encounter.ReviewState = "reviewed";
             if (target != null)
                 foreach (var review in input)
-                    if (!s.TencentUploads.Any(u => u.TargetKey == target && u.Review.Id == review.Id))
-                        s.TencentUploads.Add(new() { TargetKey = target, Review = review });
+                    if (!s.TencentUploads.Any(u => u.TargetKey == target && u.TargetSheetName == writeSheetName && u.Review.Id == review.Id))
+                        s.TencentUploads.Add(new() { TargetKey = target, TargetSheetName = writeSheetName, Review = review });
         });
     }
     public int MergeShared(IEnumerable<ReviewEvent> reviews)
@@ -145,12 +154,24 @@ public sealed partial class ArchiveStore
         });
         return changed;
     }
-    public int ReplaceDocumentEntries(IEnumerable<TencentSheetEntry> entries)
+    public int ReplaceDocumentEntries(IEnumerable<TencentSheetEntry> entries, IEnumerable<TencentReadSheet>? selections = null)
     {
-        string[] allowed = ["野排记录", "红黑榜", "社区被挂的人"];
-        var next = entries.Where(e => (SteamIds.Valid(e.SteamId) || e.SteamId == "" && !string.IsNullOrWhiteSpace(e.Name)) && allowed.Contains(e.SourceSheet, StringComparer.Ordinal)
-            && e.Content.Length <= 2000 && e.Name.Length <= 200 && e.Row > 0).DistinctBy(e => e.Key).ToList();
+        var allowed = (selections ?? TencentWorksheets.Defaults()).ToDictionary(s => s.Name, StringComparer.Ordinal);
+        var next = entries.Where(e => (SteamIds.Valid(e.SteamId) || e.SteamId == "" && !string.IsNullOrWhiteSpace(e.Name)) && allowed.ContainsKey(e.SourceSheet)
+            && e.Content.Length <= 2000 && e.Name.Length <= 200 && e.Row > 0).DistinctBy(e => e.Key)
+            .Select(e => e with { Role = allowed[e.SourceSheet].Role }).ToList();
         Change(s => s.DocumentEntries = next); return next.Count;
+    }
+    public void ReconcileDocumentCache(TencentSettings settings)
+    {
+        TencentWorksheets.Validate(settings);
+        string document = TencentMcpClient.DocumentKey(settings.DocumentUrl);
+        bool SameDocument(TencentSheetEntry entry)
+        {
+            try { return TencentMcpClient.DocumentKey(entry.SourceUrl) == document; }
+            catch (ArgumentException) { return false; }
+        }
+        ReplaceDocumentEntries(Snapshot.DocumentEntries.Where(SameDocument), settings.ReadSheets);
     }
     public int RemoveLegacyExcelSources()
     {

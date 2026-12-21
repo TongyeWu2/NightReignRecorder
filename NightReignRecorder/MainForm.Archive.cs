@@ -198,7 +198,7 @@ public sealed partial class MainForm
             finally { PublicProfileRead -= UpdateProfile; }
             if (outcome == DialogResult.Ignore) { SkipEncounter(encounter); return; }
             if (outcome != DialogResult.OK) return;
-            archive.SaveReviews(encounter.Id, form.Reviews, config.Tencent.UploadReviews && config.Tencent.DocumentUrl.Length > 0 ? config.Tencent.DocumentUrl : null); UpdateGrid(); Notify(config.Tencent.UploadReviews ? "评价已保存到本机，正在同步腾讯文档。" : "评价已保存到本机。");
+            archive.SaveReviews(encounter.Id, form.Reviews, config.Tencent.UploadReviews && config.Tencent.DocumentUrl.Length > 0 ? config.Tencent.DocumentUrl : null, config.Tencent.WriteSheetName); UpdateGrid(); Notify(config.Tencent.UploadReviews ? "评价已保存到本机，正在同步腾讯文档。" : "评价已保存到本机。");
             if (config.Tencent.UploadReviews) _ = AutoSyncReviews();
         }
         catch (Exception ex) { Log(ex); Notify("评价未保存：" + ex.Message); }
@@ -234,7 +234,12 @@ public sealed partial class MainForm
     }
     void OpenTencent()
     {
-        try { using var f = new TencentForm(config, SecretFile, SaveConfig, SyncShared, () => $"已允许重试 {archive.ConfirmTencentRetry(config.Tencent.DocumentUrl)} 条待确认评价。"); UiTheme.Apply(f); f.ShowDialog(this); } catch (Exception ex) { Notify("腾讯文档配置未打开：" + ex.Message); }
+        try { using var f = new TencentForm(config, SecretFile, SaveTencentConfig, SyncShared, () => $"已允许重试 {archive.ConfirmTencentRetry(config.Tencent.DocumentUrl,config.Tencent.WriteSheetName)} 条待确认评价。"); UiTheme.Apply(f); f.ShowDialog(this); } catch (Exception ex) { Notify("腾讯文档配置未打开：" + ex.Message); }
+    }
+    void SaveTencentConfig()
+    {
+        TencentWorksheets.Validate(config.Tencent);
+        archive.ReconcileDocumentCache(config.Tencent);SaveConfig();UpdateGrid();UpdateInfo();
     }
     Task<string> SyncShared() => SyncShared("manual");
     async Task<string> SyncShared(string trigger)
@@ -248,20 +253,22 @@ public sealed partial class MainForm
         }
         syncing=true;UpdateShellStatus();
         DateTime syncStarted=DateTime.UtcNow;TencentReadResult? observed=null;
-        string targetKey="",syncError="";int sent=0;bool succeeded=false;
+        string targetKey="",targetSheet="",syncError="";int sent=0;bool succeeded=false;
         try
         {
             var settings=new TencentSettings
             {
                 DocumentUrl=config.Tencent.DocumentUrl,FileId=config.Tencent.FileId,AuthorName=config.Tencent.AuthorName,
-                UploadReviews=config.Tencent.UploadReviews,ReviewLayout=config.Tencent.ReviewLayout
+                UploadReviews=config.Tencent.UploadReviews,ReviewLayout=config.Tencent.ReviewLayout,
+                ReadSheets=config.Tencent.ReadSheets.Select(s=>s with {}).ToList(),WriteSheetName=config.Tencent.WriteSheetName
             };
             targetKey=TencentMcpClient.DocumentKey(settings.DocumentUrl);
+            targetSheet=settings.WriteSheetName;
             var credentials=SecretStore.Load(SecretFile)??throw new InvalidOperationException("本机尚未授权；请打开“腾讯文档同步”完成浏览器授权。待上传评价已保留。");
             var mode=trigger=="startup"?TencentSyncMode.Startup:trigger=="manual"?TencentSyncMode.Manual:TencentSyncMode.ReviewSaved;
             var result=await TencentSyncCoordinator.Run(mode,settings,credentials,archive,stop.Token);
             observed=result.Read;sent=result.Uploaded;
-            if(trigger=="startup" && observed?.MissingSheets.Length==0 && observed.ReadSheets.Length==3)startupDocumentReadUtc=DateTime.UtcNow;
+            if(trigger=="startup" && observed?.MissingSheets.Length==0 && observed.ReadSheets.Length==settings.ReadSheets.Count)startupDocumentReadUtc=DateTime.UtcNow;
             if(exiting)return "程序已退出，本机评价已保留。";
             UpdateGrid();UpdateInfo();succeeded=true;
             automaticSyncNotBefore=DateTime.MinValue;tencentAccessLimited=false;
@@ -269,6 +276,8 @@ public sealed partial class MainForm
                 ? $"腾讯上传完成：已追加/核实 {sent} 条评价，待同步 {result.Pending} 条。"
                 : $"腾讯同步完成：读取 {observed.ReadSheets.Length} 张指定表、{observed.Entries.Length} 条玩家资料；已追加/核实 {sent} 条评价，待同步 {result.Pending} 条。";
             if(result.Uncertain>0)message+=$" 其中 {result.Uncertain} 条需核实上传结果。";
+            int retained=archive.Snapshot.TencentUploads.Count(u=>(u.TargetKey!=targetKey || u.TargetSheetName!=targetSheet) && u.State is "pending" or "uncertain");
+            if(retained>0)message+=$" 另有 {retained} 条保留在其他写入目标，切回原文档和表名后可同步。";
             if(observed?.MissingSheets.Length>0)message+=" 未找到："+string.Join("、",observed.MissingSheets);
             return message;
         }
@@ -282,13 +291,13 @@ public sealed partial class MainForm
         {
             try
             {
-                var queue=archive.Snapshot.TencentUploads.Where(u=>u.TargetKey==targetKey && u.State is "pending" or "uncertain").ToArray();
+                var queue=archive.Snapshot.TencentUploads.Where(u=>u.TargetKey==targetKey && u.TargetSheetName==targetSheet && u.State is "pending" or "uncertain").ToArray();
                 JsonStore.Write(Path.Combine(data,"tencent-sync-status.json"),new
                 {
                     RunId=syncRunId,ProcessId=Environment.ProcessId,Trigger=trigger,
                     StartedUtc=syncStarted,CompletedUtc=DateTime.UtcNow,StartupReadUtc=startupDocumentReadUtc,
                     State=succeeded?queue.Any(u=>u.State=="uncertain")?"needs-review":"ok":"error",
-                    TargetKey=targetKey,ReadSheets=observed?.ReadSheets??[],MissingSheets=observed?.MissingSheets??[],
+                    TargetKey=targetKey,TargetSheetName=targetSheet,ReadSheets=observed?.ReadSheets??[],MissingSheets=observed?.MissingSheets??[],
                     CachedEntries=archive.Snapshot.DocumentEntries.Count,Uploaded=sent,Pending=queue.Length,
                     Uncertain=queue.Count(u=>u.State=="uncertain"),Error=syncError,
                     AccessLimited=tencentAccessLimited,RetryAllowedAfterUtc=automaticSyncNotBefore>DateTime.UtcNow?(DateTime?)automaticSyncNotBefore:null,

@@ -69,7 +69,7 @@ public sealed partial class MainForm
             button.AutoSize=false;button.AlignLeft=true;button.Size=new(155,42);button.Margin=new(0,3,0,3);nav.Controls.Add(button);navButtons[id]=button;
         }
         var start=UiTheme.Button("重新连接游戏",StartTool,"refresh-cw",quiet:true);start.Margin=new(0,18,0,0);nav.Controls.Add(start);
-        var sideFooter=UiTheme.Label("你的野排档案\n本机保存 · 腾讯同步\nv2.8.2  /  Slate",UiTheme.Caption,UiTheme.Muted);sideFooter.Dock=DockStyle.Bottom;sideFooter.AutoSize=false;sideFooter.Height=69;sideFooter.Padding=new(7,7,0,0);
+        var sideFooter=UiTheme.Label("你的野排档案\n本机保存 · 腾讯同步\nv2.9.0  /  Slate",UiTheme.Caption,UiTheme.Muted);sideFooter.Dock=DockStyle.Bottom;sideFooter.AutoSize=false;sideFooter.Height=69;sideFooter.Padding=new(7,7,0,0);
         sidebar.Controls.Add(nav);sidebar.Controls.Add(sideFooter);
         pageHost=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=UiTheme.Background,Padding=new(24,23,24,16)};
         pageHost.Resize+=(_,_)=>LayoutLive();workspace.Controls.Add(sidebar,0,0);workspace.Controls.Add(pageHost,1,0);root.Controls.Add(workspace,0,1);
@@ -90,7 +90,7 @@ public sealed partial class MainForm
         if(value=="overlay"){BuildOverlayPage();return;}
         Form view=value switch{
             "history"=>new HistoryForm(archive),"blacklist"=>new BlacklistForm(blacklist,profiles),
-            "sync"=>new TencentForm(config,SecretFile,SaveConfig,SyncShared,()=>$"已允许重试 {archive.ConfirmTencentRetry(config.Tencent.DocumentUrl)} 条待确认评价。"),
+            "sync"=>new TencentForm(config,SecretFile,SaveTencentConfig,SyncShared,()=>$"已允许重试 {archive.ConfirmTencentRetry(config.Tencent.DocumentUrl,config.Tencent.WriteSheetName)} 条待确认评价。"),
             _=>new SettingsForm(config)
         };
         if(view is HistoryForm history){history.ReviewRequested+=EditReview;var g=Descendants(view).OfType<DataGridView>().FirstOrDefault();if(g!=null&&g.Columns.Count>5)g.Columns[5].Visible=false;}
@@ -102,7 +102,7 @@ public sealed partial class MainForm
         var host=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,BackColor=UiTheme.Background};
         host.RowStyles.Add(new(SizeType.Absolute,74));host.RowStyles.Add(new(SizeType.Percent,100));
         host.Controls.Add(PageHeader(value switch{"history"=>"评价历史","blacklist"=>"排除名单","sync"=>"腾讯文档",_=>"设置"},
-            value switch{"history"=>"每一局的评价都保留，下一次遇见时不再陌生","blacklist"=>"固定队朋友不会进入新的野排记录","sync"=>"只读取三张指定表，新评价追加到野排记录",_=>"配置 Steam、账号与记录习惯"},
+            value switch{"history"=>"每一局的评价都保留，下一次遇见时不再陌生","blacklist"=>"固定队朋友不会进入新的野排记录","sync"=>"自定义读取工作表、显示用途和评价写入目标",_=>"配置 Steam、账号与记录习惯"},
             value=="history"?new[]{UiTheme.Button("导出 CSV",ExportReviews,"download")}:value=="settings"?new[]{UiTheme.Button("修改快捷键",ChangeHotkey,"keyboard")}:[]),0,0);
         embeddedForm=view;view.TopLevel=false;view.FormBorderStyle=FormBorderStyle.None;view.MinimumSize=Size.Empty;view.Dock=DockStyle.Fill;
         UiTheme.Apply(view);host.Controls.Add(view,0,1);pageHost.Controls.Add(host);view.Show();
@@ -220,7 +220,7 @@ public sealed partial class MainForm
             shellTool.Text=smoke?"●  内置 P2P 已连接":builtinP2P.Attached?"●  内置 P2P 已连接":gamePid>0?"●  内置 P2P 自动连接中":"●  等待游戏启动";
             shellTool.ForeColor=smoke||builtinP2P.Attached?UiTheme.Good:UiTheme.Warning;
             shellConnection.Text=rounds.WaitingForDisconnect?"连接暂时中断 · 正在确认结束":rounds.ActiveKey!=null?$"本局 {DashboardPeers().Length} 位队友":snapshot.Ready?$"已检测到 {snapshot.Ids.Count(id=>id!=selfId)} 位队友":"等待联机";
-            shellDocument.Text=config.Tencent.DocumentUrl.Length>0?"三张指定表 · 已配置":"腾讯文档尚未配置";
+            shellDocument.Text=config.Tencent.DocumentUrl.Length>0?$"{config.Tencent.ReadSheets.Count} 张读取表 · 已配置":"腾讯文档尚未配置";
         }
     }
     void ExcludeById(string id)

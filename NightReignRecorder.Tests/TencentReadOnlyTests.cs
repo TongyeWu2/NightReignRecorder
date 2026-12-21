@@ -65,6 +65,21 @@ public static class TencentReadOnlyTests
                 Check(b.Name == "玩家 B" && b.Row == 1001 && b.Content == "评价：配合很好", "Typed profile link did not identify the exact account.");
                 Check(handler.Methods.All(m => m == "GET") && handler.MetadataRequests == 1, "A write or redundant metadata request was made.");
             });
+            await Test("Custom read titles and empty selection also apply to legacy GET access", async () =>
+            {
+                var handler=new ReadHandler{PermittedTitles=["我的联机记录"]};var custom=new Sheet("我的联机记录","CUSTOM",2,3);
+                custom.Rows[0]=[Text("SteamID64"),Text("昵称"),Text("评价")];custom.Rows[1]=[Text(Id(1001)),Text("玩家"),Text("自定义评价")];
+                handler.Sheets.AddRange([custom,new("我的联机记录备份","UNSELECTED",999999,999)]);
+                var settings=Settings;settings.ReadSheets=[new("我的联机记录",TencentWorksheets.Reviews)];settings.WriteSheetName="点评归档";
+                using(var client=new TencentReadOnlyClient(settings,Credentials,handler))
+                {
+                    var read=await client.Read();Check(read.ReadSheets.SequenceEqual(["我的联机记录"]) && handler.RangeRequests.All(r=>r.Id=="CUSTOM"),"Legacy reader fetched an unselected custom table");
+                    Check(read.Entries.Single().Role==TencentWorksheets.Reviews && read.Entries.Single().ReviewText=="自定义评价","Legacy custom source lost evaluation role");
+                }
+                var emptyHandler=new ReadHandler();settings.ReadSheets=[];
+                using var empty=new TencentReadOnlyClient(settings,Credentials,emptyHandler);
+                Check((await empty.Read()).Entries.Length==0 && emptyHandler.Methods.Count==0,"No-read legacy selection consumed API quota");
+            });
             await Test("All missing sheet names and no near-match range requests", async () =>
             {
                 var handler = new ReadHandler();
@@ -167,6 +182,7 @@ public static class TencentReadOnlyTests
 
     sealed class ReadHandler : HttpMessageHandler
     {
+        public string[] PermittedTitles { get; init; } = Titles;
         public List<Sheet> Sheets { get; } = [];
         public List<string> Methods { get; } = [];
         public List<int> ConverterTypes { get; } = [];
@@ -204,7 +220,7 @@ public static class TencentReadOnlyTests
                 return Result(new { code = 0, message = "Succeed", data = new { properties = Sheets.Select(s => new { sheetId = s.Id, title = s.Title, rowCount = s.RowCount, columnCount = s.ColumnCount, rowTotal = Math.Max(s.RowCount, 100000), columnTotal = Math.Max(s.ColumnCount, 200) }).ToArray() } });
             }
             var sheet = Sheets.Single(s => s.Id == segments[5]);
-            Check(Titles.Contains(sheet.Title, StringComparer.Ordinal), "A non-whitelisted sheet range was requested.");
+            Check(PermittedTitles.Contains(sheet.Title, StringComparer.Ordinal), "A non-whitelisted sheet range was requested.");
             var range = Regex.Match(segments[6], @"\AA(\d+):([A-Z]+)(\d+)\z");
             Check(range.Success, "Invalid A1 range.");
             int first = int.Parse(range.Groups[1].Value) - 1, last = int.Parse(range.Groups[3].Value), width = 0;

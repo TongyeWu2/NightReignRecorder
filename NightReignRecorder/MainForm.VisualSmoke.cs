@@ -32,6 +32,7 @@ public sealed partial class MainForm
             CommentsClosed=publicInfo.Values.Count(p=>p.Comments==SteamCommentsStatus.Closed),PositiveAwards=publicInfo.Values.Sum(p=>p.AwardLabels.Length),
             NoRealSteamRequests=true,NoCloudWrites=true});
         SmokeUpdateWindow();
+        SmokeTencentWorksheets();
         SmokeReviewFlows();
         if (Environment.GetCommandLineArgs().Contains("--focus-smoke-test")) SmokeReviewActivation();
         using var iconFile=File.Create(Path.Combine(data,"slate-app.ico"));UiIcons.ApplicationIcon.Save(iconFile);

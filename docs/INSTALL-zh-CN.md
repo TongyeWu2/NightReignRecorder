@@ -1,16 +1,16 @@
 # NightReignRecorder 朋友安装教程
 
-适用版本：v2.8.2；系统：Windows 11 x64。
+适用版本：v2.9.0；系统：Windows 11 x64。
 
 队友悬浮窗、历史评价、Steam 好友标记和延迟检测已集成。安装包自带运行库，不需要安装 Python、.NET SDK 或单独的 SteamP2PInfo。
 
 ## 1. 下载和解压
 
-- [下载 Windows 完整压缩包](https://github.com/TongyeWu2/NightReignRecorder/releases/download/v2.8.2/NightReignRecorder-V2.8.2-Windows-x64.zip)
-- [GitHub 发布页](https://github.com/TongyeWu2/NightReignRecorder/releases/tag/v2.8.2)
+- [下载 Windows 完整压缩包](https://github.com/TongyeWu2/NightReignRecorder/releases/download/v2.9.0/NightReignRecorder-V2.9.0-Windows-x64.zip)
+- [GitHub 发布页](https://github.com/TongyeWu2/NightReignRecorder/releases/tag/v2.9.0)
 - [完整使用说明](https://github.com/TongyeWu2/NightReignRecorder#readme)
 
-下载名为 `NightReignRecorder-V2.8.2-Windows-x64.zip` 的文件，完整解压到固定目录，例如 `D:\Apps\NightReignRecorder\`。GitHub 的 `Source code` 是源码，不能直接启动。
+下载名为 `NightReignRecorder-V2.9.0-Windows-x64.zip` 的文件，完整解压到固定目录，例如 `D:\Apps\NightReignRecorder\`。GitHub 的 `Source code` 是源码，不能直接启动。
 
 解压后应有 `NightReignRecorder` 和 `NightReignLauncher` 两个文件夹，以及 `Create-Desktop-Shortcuts.cmd`、`README.md` 等文件。保留完整目录结构；不要在压缩包中运行。
 
@@ -43,12 +43,15 @@ Steam 公开资料可自动提供游戏时长；私密资料显示“私密资�
 1. 在左侧“腾讯文档”填写自己有权限访问的腾讯表格分享链接。
 2. 点击“浏览器授权”，在腾讯官方页面用自己的账号登录并允许授权。
 3. 返回软件，点击“我已完成授权”，随后保存配置。
-4. 只读取名称完全一致的 **野排记录、红黑榜、社区被挂的人** 三个工作表。新评价只追加到“野排记录”。
-5. 新建的“野排记录”建议使用表头：`名字 | 评价 | 监牢数量 | Steam链接`。使用其他无表头布局时，在“无表头列设置”中指定对应列。
+4. 点击 **自定义读取 / 写入工作表**，通过“添加工作表”输入要读取的表名，选择用途：评价与次数、成分标签或《被挂》标记。名称与在线表格底部标签一致。
+5. 在 **评价写入工作表** 填写上传新评价的表名，可以与读取表不同。默认仍读取“野排记录、红黑榜、社区被挂的人”，写入“野排记录”；不修改即可继续使用原配置。
+6. 新建评价写入表建议使用表头：`名字 | 评价 | 监牢数量 | Steam链接`。无表头时，在“无表头列设置”中指定列；设置绑定当前文档和写入表名。
 
 共用同一文档时，由文档拥有者为朋友授予访问权限；上传评价还需要编辑权限。每个人在自己的电脑上完成授权。
 
-默认启动时读取三表一次，保存新评价后立即尝试上传，平时不定时刷新。需要手动更新共享资料时点击“立即同步”。同步失败时，本机评价会保留。
+点击“保存配置”生效。默认启动时读取所选表一次，保存新评价后立即尝试上传，平时不定时刷新。需要手动更新共享资料时点击“立即同步”。清空读取列表可只上传评价；同步失败时，本机评价会保留。
+
+切换写入表后，旧待上传记录仍绑定原目标，不会转投新表；切回原文档、原表名后可继续同步。升级会自动备份原档案并保留个人记录。
 
 GitHub 发布包不含任何人的账号配置、历史评价、黑名单、文档链接或腾讯授权；各自使用后在本机生成个人数据。
 

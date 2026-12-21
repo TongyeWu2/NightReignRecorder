@@ -1,4 +1,4 @@
-﻿param([string]$Version='2.8.2', [switch]$SkipTests)
+﻿param([string]$Version='2.9.0', [switch]$SkipTests)
 $ErrorActionPreference = 'Stop'
 if($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Use a semantic version such as 2.8.0.' }
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -25,6 +25,7 @@ try {
     Get-ChildItem -LiteralPath (Join-Path $projectRoot 'notices') -Filter '*-LICENSE.txt' -File | Copy-Item -Destination $notices
     [IO.Directory]::CreateDirectory((Join-Path $stage 'docs\images')) | Out-Null
     Get-ChildItem -LiteralPath (Join-Path $projectRoot 'docs\images') -Filter '*.png' -File | Copy-Item -Destination (Join-Path $stage 'docs\images')
+    Get-ChildItem -LiteralPath (Join-Path $projectRoot 'docs') -Filter '*.md' -File | Copy-Item -Destination (Join-Path $stage 'docs')
     $private = @(Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object {
         $_.Name -match '^(config|blacklist|encounters|profile-cache|session-state|tencent-sync-status)\.json|credentials|\.pdb$|\.(bak|tmp)$'
     })
