@@ -21,7 +21,13 @@ public sealed partial class MainForm
     DateTime? startupDocumentReadUtc;
     readonly string syncRunId = Guid.NewGuid().ToString("N");
     int gamePid;
+    string lastRoundEvidence = "";
     string ArchiveKey(SessionSnapshot s) => archive.SessionKey(s.Key);
+    Encounter? FinishOrFindReview()
+    {
+        var encounter = rounds.FinishNow(DateTime.UtcNow) ?? archive.NextPending();
+        return encounter ?? (archive.LatestEncounter() is { ReviewState: "skipped" } recent ? recent : null);
+    }
     string DisplayName(string id) => names.GetValueOrDefault(id) ?? profiles.CachedName(id) ?? "玩家 " + id;
     string SecretFile => smoke ? Path.Combine(data, "tencent-credentials.bin") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NightReignRecorder",
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(data).ToUpperInvariant())))[..16], "tencent-credentials.bin");
@@ -107,18 +113,31 @@ public sealed partial class MainForm
         if (!archiveRecovered && (historySnapshot.Ready || !gameRunning))
         { archive.RecoverInterrupted(historySnapshot.Key, now); archiveRecovered = true; }
         var ended = rounds.Observe(historySnapshot, gameRunning, eligible, now);
+        WriteRoundEvidence(gameRunning);
+        if (rounds.ActiveKey != null) prompt?.Close();
         if (ended.Count > 0 && !smoke) Notify($"联机已结束，有 {archive.PendingCount} 局等待评价。");
         if (gameRunning && !telemetryBusy && now - lastTelemetry > TimeSpan.FromSeconds(5) && ids.Length > 0 && !smoke) _ = RefreshTelemetry(ids);
-        var peers = ids.Select(id => new OverlayPeer(id, DisplayName(id), HistoryFor(id, ArchiveKey(s)), EffectiveTelemetry(id), blacklist.Contains(id), PublicFor(id), archive.Find(ArchiveKey(s))?.ReviewState ?? "")).ToArray();
-        if (peers.Length == 0 && archive.NextPending() is { } last)
-            peers = last.Players.Select(p => new OverlayPeer(p.SteamId, p.Name, archive.History(p.SteamId, last.Key, p.Name), null, blacklist.Contains(p.SteamId), PublicFor(p.SteamId), last.ReviewState)).ToArray();
+        var peers = DashboardPeers();
         if (ids.Length > 0 && !smoke && !publicReading) _ = RefreshPublicProfiles(ids);
-        overlay.UpdatePeers(peers, ids.Length > 0 ? "进行中对局" : "最近一局 · 等待评价", archive.PendingCount);
+        overlay.UpdatePeers(peers, rounds.WaitingForDisconnect ? "连接暂时中断 · 保留本局队友" : rounds.ActiveKey != null || ids.Length > 0 ? "进行中对局" : "最近一局 · 等待评价", archive.PendingCount);
         bool visible = overlayPreview || config.OverlayEnabled && gameRunning && OverlayForm.GameIsForeground(gamePid) && peers.Length > 0;
         if (visible && !overlay.Visible) overlay.Show(); else if (!visible && overlay.Visible) overlay.Hide();
         if (!smoke) PromptNextReview();
         RefreshDashboard(); WriteRuntimeEvidence(gameRunning);
         // Tencent has no periodic poll. Only startup, review-save and explicit manual actions call it.
+    }
+    void WriteRoundEvidence(bool gameRunning)
+    {
+        if (smoke) return;
+        var evidence = $"game={snapshot.GameIdentity} running={gameRunning} ready={snapshot.Ready} peers={snapshot.Ids.Length} source={snapshot.Key} round={rounds.ActiveKey} confirming={rounds.WaitingForDisconnect} pending={archive.PendingCount}";
+        if (evidence == lastRoundEvidence) return;
+        lastRoundEvidence = evidence;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(data, "logs"));
+            File.AppendAllText(Path.Combine(data, "logs", "rounds-" + DateTime.Now.ToString("yyyy-MM") + ".log"), DateTime.Now.ToString("O") + " " + evidence + Environment.NewLine);
+        }
+        catch (Exception ex) { Log(ex); }
     }
     async Task RefreshTelemetry(string[] ids)
     {
@@ -135,7 +154,7 @@ public sealed partial class MainForm
     }
     void PromptNextReview()
     {
-        if (!config.AskForReviews || reviewing || prompt != null || OwnedForms.Any(f => f.Modal) || DateTime.UtcNow - lastPromptCheck < TimeSpan.FromSeconds(5)) return;
+        if (!config.AskForReviews || rounds.ActiveKey != null || reviewing || prompt != null || OwnedForms.Any(f => f.Modal) || DateTime.UtcNow - lastPromptCheck < TimeSpan.FromSeconds(5)) return;
         lastPromptCheck = DateTime.UtcNow;
         var pending = archive.Snapshot.Encounters.FirstOrDefault(e => e.ReviewState == "pending" && (!remindAfter.TryGetValue(e.Id, out var until) || DateTime.UtcNow >= until));
         if (pending == null) return;
@@ -143,7 +162,8 @@ public sealed partial class MainForm
     }
     void ShowReviewPrompt(Encounter encounter)
     {
-        if (prompt != null) return;
+        if (prompt?.EncounterId == encounter.Id) return;
+        prompt?.Close();
         prompt = new(encounter);
         prompt.ReviewRequested += () => EditReview(encounter);
         prompt.SkipRequested += () => SkipEncounter(encounter);
@@ -152,7 +172,7 @@ public sealed partial class MainForm
     }
     void FinishAndReview()
     {
-        var e = rounds.FinishNow(DateTime.UtcNow) ?? archive.NextPending();
+        var e = FinishOrFindReview();
         if (e == null) { Notify("没有可评价的对局。进入联机后会自动建立本机对局档案。"); return; }
         EditReview(e);
     }

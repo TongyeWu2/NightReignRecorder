@@ -26,7 +26,9 @@ await Test("Steam identity, self exclusion and real IPC lifecycle", () =>
     e.Feed(Begin(a), "epoch", 2); e.Feed(Begin(b), "epoch", 3);
     Check(e.Ids.Length == 2 && e.Key == key && !e.Ids.Contains(self), "self/duplicate connection");
     e.Feed(End(a), "epoch", 4); e.Feed(Begin(a), "epoch", 5); Check(e.Key == key, "temporary reconnect changed round");
-    e.Feed(Leave, "epoch", 6); Check(e.Ids.Length == 0 && e.Key == "", "lobby end not consumed");
+    e.Feed(Leave, "epoch", 6); Check(e.Ids.Length == 2 && e.Key == key, "leaving lobby removed authenticated peers");
+    e.Feed(End(a), "epoch", 6); e.Feed(End(b), "epoch", 6);
+    e.Feed(Leave, "epoch", 6); Check(e.Ids.Length == 0 && e.Key == "", "auth end not consumed");
     e.Feed(Begin(a), "epoch", 7); Check(e.Key != key, "next game same teammate rejected"); return Task.CompletedTask;
 });
 await Test("Timestamped log rotation and partial rows keep stable session identity", () =>
@@ -39,7 +41,7 @@ await Test("Timestamped log rotation and partial rows keep stable session identi
     File.Move(log, Path.Combine(dir, "console_log.previous.txt")); File.WriteAllText(log, Stamp(Begin(b)));
     var after = reader.Poll("game", now.AddMinutes(-1).ToUniversalTime());
     Check(after.Ready && after.Ids.Length == 2 && after.Key == first.Key, "rotation lost current game");
-    var line = Stamp(Leave); File.AppendAllText(log, line[..15]); Check(reader.Poll("game", now.AddMinutes(-1).ToUniversalTime()).Ids.Length == 2, "partial line parsed");
+    var line = Stamp(End(a))+Stamp(End(b))+Stamp(Leave); File.AppendAllText(log, line[..15]); Check(reader.Poll("game", now.AddMinutes(-1).ToUniversalTime()).Ids.Length == 2, "partial line parsed");
     File.AppendAllText(log, line[15..]); Check(reader.Poll("game", now.AddMinutes(-1).ToUniversalTime()).Ids.Length == 0, "partial line completion not parsed"); return Task.CompletedTask;
 });
 await Test("Exactly-once review prompt, disconnect grace and read-error handling", () =>
@@ -50,9 +52,10 @@ await Test("Exactly-once review prompt, disconnect grace and read-error handling
     monitor.Observe(s,true,peers,now.AddSeconds(1)); Check(store.History(a,s.Key).Count == 0 && store.Snapshot.Encounters.Count == 1, "duplicate count");
     monitor.Observe(s with { Ids=[] },true,[],now.AddSeconds(2)); Check(monitor.Observe(s with { Ids=[] },true,[],now.AddSeconds(10)).Count == 0, "short disconnect ended game");
     monitor.Observe(s,true,peers,now.AddSeconds(11)); Check(monitor.Observe(new("",[],false,"read error"),true,[],now.AddSeconds(30)).Count == 0, "read error ended round");
-    Check(monitor.Observe(new("",[],true,"left"),true,[],now.AddSeconds(31)).Count == 1, "missing review");
-    Check(monitor.Observe(new("",[],true,"left"),true,[],now.AddSeconds(32)).Count == 0, "duplicate review");
-    s = s with {Key="round2"}; monitor.Observe(s,true,peers,now.AddMinutes(1));
+    Check(monitor.Observe(new("",[],true,"left"),true,[],now.AddSeconds(31)).Count == 0, "empty key bypassed disconnect grace");
+    Check(monitor.Observe(new("",[],true,"left"),true,[],now.AddSeconds(76)).Count == 1, "missing review after confirmed disconnect");
+    Check(monitor.Observe(new("",[],true,"left"),true,[],now.AddSeconds(77)).Count == 0, "duplicate review");
+    s = s with {Key="round2"}; monitor.Observe(s,true,peers,now.AddMinutes(2));
     Check(store.History(a,s.Key).Count == 1, "next game count wrong"); return Task.CompletedTask;
 });
 await Test("Reviews persist without Excel and round reset state survives restart", () =>
@@ -121,6 +124,7 @@ await Test("Skipped two-player rounds never increase shared-play counts or uploa
     return Task.CompletedTask;
 });
 await Test("Steam SDK is discovered from installed game without external tool",()=>SteamSdkLocatorTests.Run(Path.Combine(output,"sdk-discovery")));
+await Test("Observed mid-game lobby leave, reconnects and manual review recovery",()=>RoundLifecycleTests.Run(Path.Combine(output,"round-lifecycle")));
 await Test("Built-in P2P metadata matches only current peers and expires stale samples",()=>LegacyPingTests.Run());
 await Test("Steam public playtime, private/comment states and received award counts",()=>SteamProfileTests.Run(Path.Combine(output,"steam-profile")));
 await Test("Tencent GET-only protocol, exact title whitelist and safe identity matching",()=>TencentReadOnlyTests.Run(Path.Combine(output,"tencent-readonly")));

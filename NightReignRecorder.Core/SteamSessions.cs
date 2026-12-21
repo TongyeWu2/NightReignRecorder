@@ -4,7 +4,10 @@ using System.Text.RegularExpressions;
 
 namespace NightReignRecorder.Core;
 
-public sealed record SessionSnapshot(string Key, string[] Ids, bool Ready, string Status);
+public sealed record SessionSnapshot(string Key, string[] Ids, bool Ready, string Status)
+{
+    public string GameIdentity { get; init; } = "";
+}
 
 public sealed class SessionEngine
 {
@@ -21,11 +24,20 @@ public sealed class SessionEngine
         var m = Event.Match(line);
         if (!m.Success) return;
         var method = m.Groups[2].Value;
-        if (method == "LeaveLobby") { Clear(); return; }
+        // Matchmaking lobbies can be left while authenticated game peers are still
+        // connected (observed during a real expedition). Only auth end events remove
+        // individual peers; leaving a lobby is not proof that the expedition ended.
+        if (method == "LeaveLobby") { if (active.Count == 0) Clear(); return; }
         var account = Account.Match(m.Groups[3].Value);
         if (!account.Success || !uint.TryParse(account.Groups[1].Value, out var aid) || aid == 0) return;
         var id = SteamIds.FromAccount(aid);
-        if (method == "EndAuthSession") { active.Remove(id); return; }
+        if (method == "EndAuthSession")
+        {
+            if (context != "" && context != m.Groups[1].Value) return;
+            active.Remove(id);
+            if (active.Count == 0) key = "";
+            return;
+        }
         if (!Regex.IsMatch(m.Groups[3].Value, @"\)\s*=\s*0\s*,?\s*$")) return;
         // The number following nightreign.exe is an IPC context, not a Windows PID.
         if (context != "" && context != m.Groups[1].Value) Clear();

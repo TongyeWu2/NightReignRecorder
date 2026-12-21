@@ -8,7 +8,7 @@ Windows 11 x64 队友悬浮窗工具。再次遇到队友时查看历史评价�
 
 发布包自带 .NET 运行时，无需安装 Python、.NET SDK 或独立 SteamP2PInfo。需要本机已安装 Steam 和《艾尔登法环：黑夜君临》。
 
-1. 打开 [最新 Release](https://github.com/TongyeWu2/NightReignRecorder/releases/latest)，在 **Assets** 下载 **NightReignRecorder-V2.8.0-Windows-x64.zip**。以后下载对应新版 Windows x64 ZIP；GitHub 的 “Source code” 是源码，不能直接双击运行。
+1. 打开 [最新 Release](https://github.com/TongyeWu2/NightReignRecorder/releases/latest)，在 **Assets** 下载 **NightReignRecorder-V2.8.1-Windows-x64.zip**。以后下载对应新版 Windows x64 ZIP；GitHub 的 “Source code” 是源码，不能直接双击运行。
 2. **完整解压**到固定、有写入权限的目录，例如 `D:\Apps\NightReignRecorder\`。不要在压缩包内直接运行，也不要只取出一个 EXE。
 3. 解压后以下两个程序文件夹必须放在一起：
 
@@ -134,9 +134,13 @@ docs/
 
 ## 对局识别和数据来源
 
-Steam IPC 连接生命周期用于建立本机对局；游戏 AppID 为 2622380。连接断开约 20 秒后提醒评价，日志读取失败不当作正常结算。
+Steam IPC 认证连接生命周期用于建立本机对局；游戏 AppID 为 2622380。**2.8.1 修复对局中误报结束：** `LeaveLobby` 只表示离开匹配大厅，不再清空仍处于认证状态的队友。Steam 官方也说明[游戏开始后可以离开大厅](https://partner.steamgames.com/doc/features/multiplayer/matchmaking?language=english)。
 
-连接不总随游戏结算结束，尤其是相同队友连续组队。可手动使用「本局结束/评价」和「标记为新一局」。重复手动标记会增加本机次数。
+全部队友连接消失后，需要连续可靠地确认 **45 秒**才提示评价。期间保留本局队友和评价入口；同一队伍短暂重连、认证会话键变化会合并到原局，关联保存在本机，避免重复计数。读取失败会重置断线计时；游戏进程退出或重启会结束原局。检测到不同队伍或手动标记新局时建立新对局。已确认结束后，下一局再次遇到相同玩家可正常记录。
+
+连接不总随游戏结算结束，尤其是相同队友连续组队。无法只凭 IPC 区分同一队伍 45 秒内重连与快速开新局时，会优先保留当前对局；可以使用「本局结束 / 评价」和「标记为新一局」。重复手动标记会增加本机次数。
+
+即使队友已消失，也可点击主窗口的 **评价最近一局** 或托盘 **评价当前 / 最近一局**。最近一局如果之前被跳过，仍可找回队友手动补评；打开或取消补评不会恢复次数，也不会上传，只有明确保存才计入。更早的对局可在「评价历史」选中后补评。不会自动撤销你的跳过操作。`logs/rounds-YYYY-MM.log` 仅在本机记录连接状态变更，方便排查，不增加腾讯接口请求。
 
 Ping 由内置后台组件读取。新版 SteamNetworkingMessages 连接直接读取 Steam 的连接状态；旧版 SteamNetworking 连接通过 Windows ETW 关联现有 STUN 事件的大小与时间，估算链路往返延迟。只保留当前队友的端点元数据，不读取网络负载，不主动发送探测包。旧版结果显示「估算」，悬浮窗以 `~` 标识；中继结果仅表示对应中继链路估算，不承诺等于完整游戏端到端延迟。没有样本、断线或样本过期时显示未知。
 
@@ -180,7 +184,7 @@ JSON 使用临时文件和安全替换，保留 `.bak`。升级前退出工具�
 .\scripts\Build.ps1
 
 # 生成自带运行时的 Windows x64 ZIP 与 SHA-256 校验文件
-.\scripts\Publish-Release.ps1 -Version 2.8.0
+.\scripts\Publish-Release.ps1 -Version 2.8.1
 
 # 隔离 GUI 测试：示例数据，无真实腾讯写入
 .\scripts\Test-Gui.ps1

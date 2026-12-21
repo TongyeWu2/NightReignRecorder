@@ -27,6 +27,7 @@ public sealed class ArchiveData
     public List<TencentSheetEntry> DocumentEntries { get; set; } = [];
     public List<TencentPendingReview> TencentUploads { get; set; } = [];
     public Dictionary<string, string> RoundResets { get; set; } = [];
+    public Dictionary<string, string> SessionAliases { get; set; } = [];
 }
 public sealed record PeerHistory(int Count, ReviewEvent? Local, ReviewEvent? Shared)
 {
@@ -59,6 +60,8 @@ public sealed partial class ArchiveStore
     { lock (gate) return state.Encounters.FirstOrDefault(e => e.Key == key) is { } e ? Clone(e) : null; }
     public Encounter? NextPending()
     { lock (gate) return state.Encounters.FirstOrDefault(e => e.ReviewState == "pending") is { } e ? Clone(e) : null; }
+    public Encounter? LatestEncounter()
+    { lock (gate) return state.Encounters.OrderByDescending(e => e.StartedUtc).FirstOrDefault() is { } e ? Clone(e) : null; }
     public int PendingCount { get { lock (gate) return state.Encounters.Count(e => e.ReviewState == "pending"); } }
     public PeerHistory History(string id, string? excludeMatchKey = null, string name = "")
     {
@@ -165,7 +168,18 @@ public sealed partial class ArchiveStore
     public string SessionKey(string raw)
     {
         if (raw == "") return "";
-        lock (gate) return raw + (state.RoundResets.TryGetValue(raw, out var suffix) ? "|" + suffix : "");
+        lock (gate)
+        {
+            var key = raw + (state.RoundResets.TryGetValue(raw, out var suffix) ? "|" + suffix : "");
+            for (int i = 0; i < 16 && state.SessionAliases.TryGetValue(key, out var target); i++) key = target;
+            return key;
+        }
+    }
+    public void AliasSession(string key, string canonical)
+    {
+        if (key == "" || canonical == "" || key == canonical) return;
+        if (Find(canonical)?.ReviewState != "active") throw new InvalidOperationException("只能关联当前进行中的对局。");
+        Change(s => s.SessionAliases[key] = canonical);
     }
     public void StartNewRound(string raw)
     {
@@ -192,8 +206,12 @@ public sealed class RoundMonitor
     readonly ArchiveStore archive;
     string? active;
     DateTime? missingSince;
-    public TimeSpan DisconnectGrace { get; set; } = TimeSpan.FromSeconds(20);
+    DateTime? lastSeen;
+    readonly HashSet<string> seenPeers = [];
+    string gameIdentity = "";
+    public TimeSpan DisconnectGrace { get; set; } = TimeSpan.FromSeconds(45);
     public string? ActiveKey => active;
+    public bool WaitingForDisconnect => active != null && missingSince != null;
     public RoundMonitor(ArchiveStore archive) { this.archive = archive; }
     public List<Encounter> Observe(SessionSnapshot snapshot, bool gameRunning, IEnumerable<EncounterPlayer> players, DateTime now)
     {
@@ -201,27 +219,56 @@ public sealed class RoundMonitor
         void Finish(string reason)
         {
             if (active != null && archive.Finish(active, now, reason) is { } e) finished.Add(e);
-            active = null; missingSince = null;
+            active = null; missingSince = null; lastSeen = null; seenPeers.Clear();
         }
-        if (!gameRunning) { Finish("游戏已退出"); return finished; }
-        if (!snapshot.Ready) return finished; // A read error is not an end-of-round signal.
-        var eligible = players.ToArray();
-        if (active != null && snapshot.Key != active) Finish("联机会话已结束或切换");
-        if (snapshot.Key != "" && snapshot.Ids.Length > 0 && eligible.Length > 0)
+        if (!gameRunning) { Finish("游戏已退出"); gameIdentity = ""; return finished; }
+        if (snapshot.GameIdentity != "")
         {
-            var encounter = archive.Observe(snapshot.Key, eligible, now);
-            active = encounter.ReviewState == "active" ? snapshot.Key : null;
+            if (gameIdentity != "" && gameIdentity != snapshot.GameIdentity) Finish("游戏进程已重新启动");
+            gameIdentity = snapshot.GameIdentity;
+        }
+        if (!snapshot.Ready) { missingSince = null; return finished; } // Unknown time must not count as confirmed absence.
+        var eligible = players.ToArray();
+        bool connected = snapshot.Key != "" && snapshot.Ids.Length > 0;
+        if (active != null && connected && snapshot.Key != active)
+        {
+            // The IPC key can change during a short auth reconnect or log rollover.
+            // Coalesce the same party while the previous round is still open. An
+            // explicit manual round marker always starts another round.
+            var previous = archive.Find(active)!;
+            bool sameParty = !snapshot.Key.Contains('|') && lastSeen.HasValue && now - lastSeen.Value <= DisconnectGrace
+                && snapshot.Ids.Any(seenPeers.Contains)
+                && previous.Players.Select(p => p.SteamId).Concat(eligible.Select(p => p.SteamId)).Distinct().Count() <= 2;
+            if (sameParty)
+            {
+                archive.AliasSession(snapshot.Key, active);
+                snapshot = snapshot with { Key = active };
+            }
+            else Finish("检测到新的联机队伍");
+        }
+        if (connected)
+        {
+            if (eligible.Length > 0)
+            {
+                var encounter = archive.Observe(snapshot.Key, eligible, now);
+                active = encounter.ReviewState == "active" ? snapshot.Key : null;
+            }
+            if (active != null)
+            {
+                lastSeen = now;
+                foreach (var id in snapshot.Ids) seenPeers.Add(id);
+            }
             missingSince = null;
         }
         else if (active != null)
         {
             missingSince ??= now;
-            if (now - missingSince >= DisconnectGrace) Finish("队友连接已结束（可能为退出或断线）");
+            if (now - missingSince >= DisconnectGrace) Finish($"全部队友连接已结束，已等待 {DisconnectGrace.TotalSeconds:0} 秒确认（可手动补评）");
         }
         return finished;
     }
     public Encounter? FinishNow(DateTime now)
     {
-        var result = active == null ? null : archive.Finish(active, now, "手动结束本局"); active = null; missingSince = null; return result;
+        var result = active == null ? null : archive.Finish(active, now, "手动结束本局"); active = null; missingSince = null; lastSeen = null; seenPeers.Clear(); return result;
     }
 }

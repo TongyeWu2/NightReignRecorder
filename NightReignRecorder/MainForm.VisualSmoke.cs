@@ -94,9 +94,30 @@ public sealed partial class MainForm
         }
         snapshot=snapshot with{Key=encounter.Key};SkipEncounter(encounter);RefreshDashboard();
         if(archive.History(id).Count!=0||archive.History(other).Count!=0||archive.Snapshot.TencentUploads.Count!=uploads)throw new Exception("GUI 跳过后次数或上传状态不正确");
-        if(finishRoundButton.Enabled||peerCards.Values.Any(c=>c.Controls.OfType<SlateButton>().Any(b=>b.Text=="写评价"&&b.Enabled)))throw new Exception("已跳过对局仍可重复记录");
+        if(!finishRoundButton.Enabled||finishRoundButton.Text!="评价最近一局"||peerCards.Values.Any(c=>c.Controls.OfType<SlateButton>().Any(b=>b.Text=="写评价"&&b.Enabled)))throw new Exception("跳过后应只保留显式补评入口，不应自动重复记录");
         using var screen=new Bitmap(Width,Height);DrawToBitmap(screen,new Rectangle(Point.Empty,Size));screen.Save(Path.Combine(data,"slate-skipped.png"));
-        JsonStore.Write(Path.Combine(data,"slate-review-flow.json"),new{AutomaticHoursSaved=true,PrivateHoursRemainNull=true,ManualOverridePreserved=true,SkipCreatesNoReview=true,SkippedBothCountsZero=true,NoNewUploads=true});
+        snapshot = new("", [], true, "已断开"); RefreshDashboard();
+        bool recovered=false;
+        using(var closeReview=new System.Windows.Forms.Timer{Interval=75})
+        {
+            closeReview.Tick+=(_,_)=>
+            {
+                if(activeReview==null)return;
+                recovered=Descendants(activeReview).OfType<TextBox>().Count(t=>t.PlaceholderText=="一句话记住这位队友")==2;
+                using var image=new Bitmap(activeReview.Width,activeReview.Height);activeReview.DrawToBitmap(image,new Rectangle(Point.Empty,activeReview.Size));image.Save(Path.Combine(data,"skipped-review-recovery.png"));
+                closeReview.Stop();((Button)activeReview.CancelButton!).PerformClick();
+            };
+            closeReview.Start();finishRoundButton.PerformClick();closeReview.Stop();
+        }
+        if(!recovered || archive.LatestEncounter()?.ReviewState!="skipped" || archive.History(id).Count!=0 || archive.Snapshot.TencentUploads.Count!=uploads)
+            throw new Exception("断开后无法手动找回已跳过的两人对局，或取消补评改变了记录");
+        var now=DateTime.UtcNow;
+        snapshot=new("gui-retained-round",[id,other],true,"");
+        rounds.Observe(snapshot,true,[new(id,"示例队友A"),new(other,"示例队友B")],now);
+        snapshot=new("",[],true,"");rounds.Observe(snapshot,true,[],now.AddSeconds(1));RefreshDashboard();
+        if(!rounds.WaitingForDisconnect || peerCards.Count!=2 || finishRoundButton.Text!="本局结束 / 评价")throw new Exception("确认断线期间未保留两位队友和手动评价按钮");
+        rounds.FinishNow(now.AddSeconds(2));
+        JsonStore.Write(Path.Combine(data,"slate-review-flow.json"),new{AutomaticHoursSaved=true,PrivateHoursRemainNull=true,ManualOverridePreserved=true,SkipCreatesNoReview=true,SkippedBothCountsZero=true,NoNewUploads=true,ManualRecoveryFindsBothPlayers=recovered,CancelRecoveryKeepsSkipped=true,DisconnectRetainsBothCards=true});
     }
     void SmokeReviewActivation()
     {

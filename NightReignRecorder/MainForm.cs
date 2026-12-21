@@ -44,7 +44,7 @@ public sealed partial class MainForm : Form
         var menu = new ContextMenuStrip();
         menu.Items.Add(trayStatus); menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("显示主窗口", null, (_, _) => Restore());
-        menu.Items.Add("提醒评价当前对局", null, async (_, _) => await Record());
+        menu.Items.Add("评价当前 / 最近一局", null, async (_, _) => await Record());
         menu.Items.Add("管理黑名单", null, (_, _) => ManageBlacklist());
         menu.Items.Add("标记为新一局", null, (_, _) => ResetSession());
         menu.Items.Add("悬浮窗预览/隐藏", null, (_, _) => ToggleOverlayPreview());
@@ -109,7 +109,7 @@ public sealed partial class MainForm : Form
             }
             finally { foreach (var p in processes) p.Dispose(); }
             int.TryParse(identity.Split('-')[0], out gamePid);
-            Volatile.Write(ref snapshot, reader.Poll(identity, start));
+            Volatile.Write(ref snapshot, reader.Poll(identity, start) with { GameIdentity = identity });
             if (!smoke) builtinP2P.Update(gamePid,selfId,snapshot.Ids,ArchiveKey(snapshot),config.ToolPath,config.SteamPath);
             connection.Text = snapshot.Status + (selfId == "" ? "" : "；本人：" + selfId);
             trayStatus.Text = snapshot.Status;
@@ -144,7 +144,7 @@ public sealed partial class MainForm : Form
     {
         if (applyingUpdate) return Task.CompletedTask;
         if (refresh) Poll();
-        var encounter = rounds.FinishNow(DateTime.UtcNow) ?? archive.NextPending();
+        var encounter = FinishOrFindReview();
         if (encounter == null) Notify("当前没有可评价的队友；联机结束后会主动提醒。");
         else ShowReviewPrompt(encounter);
         return Task.CompletedTask;

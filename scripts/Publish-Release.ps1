@@ -1,4 +1,4 @@
-﻿param([string]$Version='2.8.0', [switch]$SkipTests)
+﻿param([string]$Version='2.8.1', [switch]$SkipTests)
 $ErrorActionPreference = 'Stop'
 if($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Use a semantic version such as 2.8.0.' }
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))

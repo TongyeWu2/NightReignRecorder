@@ -4,12 +4,14 @@ namespace NightReignRecorder;
 
 internal sealed class ReviewPromptForm : Form
 {
+    public string EncounterId { get; }
     public event Action? ReviewRequested;
     public event Action? SkipRequested;
     protected override bool ShowWithoutActivation => true;
     protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80 | 0x8; return p; } }
     public ReviewPromptForm(Encounter encounter)
     {
+        EncounterId = encounter.Id;
         Text = "本局队友评价"; ShowInTaskbar = false; FormBorderStyle = FormBorderStyle.FixedToolWindow;
         StartPosition = FormStartPosition.Manual; Font = new Font("Microsoft YaHei UI", 10); ClientSize = new Size(450, 168);
         BackColor = Color.FromArgb(242, 246, 251);
@@ -56,7 +58,7 @@ internal sealed class ReviewForm : Form
         root.RowStyles.Add(new(SizeType.Absolute,63));root.RowStyles.Add(new(SizeType.Percent,100));root.RowStyles.Add(new(SizeType.Absolute,57));
         var heading=new Panel{Dock=DockStyle.Fill};
         heading.Controls.Add(UiTheme.Label("评价本局队友",UiTheme.Heading));
-        var description=UiTheme.Label("先保存在本机，再追加到腾讯文档。Steam 时长自动带入，无需补填。",UiTheme.Small,UiTheme.Muted);description.Location=new(1,37);heading.Controls.Add(description);root.Controls.Add(heading,0,0);
+        var description=UiTheme.Label(encounter.ReviewState=="skipped"?"本局已跳过。保存补评后才计入一起游玩次数，并按设置同步腾讯文档。":"先保存在本机，再追加到腾讯文档。Steam 时长自动带入，无需补填。",UiTheme.Small,UiTheme.Muted);description.Location=new(1,37);heading.Controls.Add(description);root.Controls.Add(heading,0,0);
         var body=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=Padding.Empty,Margin=Padding.Empty,BackColor=UiTheme.Background};
         foreach(var p in encounter.Players)
         {
