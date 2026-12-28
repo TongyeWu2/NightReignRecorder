@@ -33,6 +33,8 @@ public sealed partial class MainForm
             NoRealSteamRequests=true,NoCloudWrites=true});
         SmokeUpdateWindow();
         SmokeTencentWorksheets();
+        SmokeCeChoices();
+        SmokeRosterReplacement();
         SmokeReviewFlows();
         if (Environment.GetCommandLineArgs().Contains("--focus-smoke-test")) SmokeReviewActivation();
         using var iconFile=File.Create(Path.Combine(data,"slate-app.ico"));UiIcons.ApplicationIcon.Save(iconFile);

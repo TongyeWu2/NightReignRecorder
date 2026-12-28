@@ -125,6 +125,7 @@ await Test("Skipped two-player rounds never increase shared-play counts or uploa
 });
 await Test("Steam SDK is discovered from installed game without external tool",()=>SteamSdkLocatorTests.Run(Path.Combine(output,"sdk-discovery")));
 await Test("Observed mid-game lobby leave, reconnects and manual review recovery",()=>RoundLifecycleTests.Run(Path.Combine(output,"round-lifecycle")));
+await Test("Failed matchmaking replaces stale roster across reconnect aliases and blacklist filtering",()=>RosterSwitchTests.Run(Path.Combine(output,"roster-switch")));
 await Test("Built-in P2P metadata matches only current peers and expires stale samples",()=>LegacyPingTests.Run());
 await Test("Steam public playtime, private/comment states and received award counts",()=>SteamProfileTests.Run(Path.Combine(output,"steam-profile")));
 await Test("Tencent GET-only protocol, exact title whitelist and safe identity matching",()=>TencentReadOnlyTests.Run(Path.Combine(output,"tencent-readonly")));

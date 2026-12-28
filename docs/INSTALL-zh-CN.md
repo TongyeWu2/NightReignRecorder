@@ -1,16 +1,16 @@
 # NightReignRecorder 朋友安装教程
 
-适用版本：v2.9.0；系统：Windows 11 x64。
+适用版本：v2.9.1；系统：Windows 11 x64。
 
 队友悬浮窗、历史评价、Steam 好友标记和延迟检测已集成。安装包自带运行库，不需要安装 Python、.NET SDK 或单独的 SteamP2PInfo。
 
 ## 1. 下载和解压
 
-- [下载 Windows 完整压缩包](https://github.com/TongyeWu2/NightReignRecorder/releases/download/v2.9.0/NightReignRecorder-V2.9.0-Windows-x64.zip)
-- [GitHub 发布页](https://github.com/TongyeWu2/NightReignRecorder/releases/tag/v2.9.0)
+- [下载 Windows 完整压缩包](https://github.com/TongyeWu2/NightReignRecorder/releases/download/v2.9.1/NightReignRecorder-V2.9.1-Windows-x64.zip)
+- [GitHub 发布页](https://github.com/TongyeWu2/NightReignRecorder/releases/tag/v2.9.1)
 - [完整使用说明](https://github.com/TongyeWu2/NightReignRecorder#readme)
 
-下载名为 `NightReignRecorder-V2.9.0-Windows-x64.zip` 的文件，完整解压到固定目录，例如 `D:\Apps\NightReignRecorder\`。GitHub 的 `Source code` 是源码，不能直接启动。
+下载名为 `NightReignRecorder-V2.9.1-Windows-x64.zip` 的文件，完整解压到固定目录，例如 `D:\Apps\NightReignRecorder\`。GitHub 的 `Source code` 是源码，不能直接启动。
 
 解压后应有 `NightReignRecorder` 和 `NightReignLauncher` 两个文件夹，以及 `Create-Desktop-Shortcuts.cmd`、`README.md` 等文件。保留完整目录结构；不要在压缩包中运行。
 
@@ -31,6 +31,7 @@
 - 联机结束后工具会提醒评价；全员连接消失后会持续确认约 45 秒，短暂重连会保留原局。
 - 可按全局反斜杠键 `\` 提醒评价，或点击主窗口“本局结束 / 评价”。
 - 如果结束后没看到提醒，点击 **评价最近一局**；较早的对局可到“评价历史”选中后补评。
+- CE 手动标记可选择 **绿玩、疑似ce、CE**，新局默认绿玩。即使再次遇到同一玩家，也不会自动继承其上一局标记。
 - “跳过本局”不会增加一起游玩次数，也不会创建上传任务。之后手动打开补评或取消补评也不计数；明确保存后才计入。
 - 相同队伍连续开局而连接未重新建立时，可手动点击“标记为新一局”。
 

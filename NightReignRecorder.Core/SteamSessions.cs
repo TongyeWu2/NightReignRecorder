@@ -7,6 +7,8 @@ namespace NightReignRecorder.Core;
 public sealed record SessionSnapshot(string Key, string[] Ids, bool Ready, string Status)
 {
     public string GameIdentity { get; init; } = "";
+    public bool PartyUncertain { get; init; }
+    public int CandidateCount { get; init; }
 }
 
 public sealed class SessionEngine
@@ -123,6 +125,7 @@ public sealed class SteamLogReader
             }
             if (position < fs.Length) return new(engine.Key, [], false, "正在回放 IPC 日志，请稍候");
             var ids = engine.Ids;
+            if (ids.Length > 2) return new(engine.Key, [], false, "连接切换中：认证连接超过两人，等待旧连接退出后确认队伍") { PartyUncertain = true, CandidateCount = ids.Length };
             if (timestamped && !gameStartUtc.HasValue) return new("", [], false, "无法读取游戏启动时间，无法安全回放旧日志；请以相同权限启动记录工具");
             return new(engine.Key, ids, true, ids.Length == 0 ? (timestamped ? "游戏运行中；暂无联机队友" : "原始 IPC 无时间戳，仅识别启动记录工具后的新连接；请重新联机") : $"已连接 {ids.Length} 位队友（Steam IPC）");
         }

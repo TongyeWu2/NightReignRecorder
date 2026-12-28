@@ -69,7 +69,7 @@ public sealed partial class MainForm
             button.AutoSize=false;button.AlignLeft=true;button.Size=new(155,42);button.Margin=new(0,3,0,3);nav.Controls.Add(button);navButtons[id]=button;
         }
         var start=UiTheme.Button("重新连接游戏",StartTool,"refresh-cw",quiet:true);start.Margin=new(0,18,0,0);nav.Controls.Add(start);
-        var sideFooter=UiTheme.Label("你的野排档案\n本机保存 · 腾讯同步\nv2.9.0  /  Slate",UiTheme.Caption,UiTheme.Muted);sideFooter.Dock=DockStyle.Bottom;sideFooter.AutoSize=false;sideFooter.Height=69;sideFooter.Padding=new(7,7,0,0);
+        var sideFooter=UiTheme.Label("你的野排档案\n本机保存 · 腾讯同步\nv2.9.1  /  Slate",UiTheme.Caption,UiTheme.Muted);sideFooter.Dock=DockStyle.Bottom;sideFooter.AutoSize=false;sideFooter.Height=69;sideFooter.Padding=new(7,7,0,0);
         sidebar.Controls.Add(nav);sidebar.Controls.Add(sideFooter);
         pageHost=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=UiTheme.Background,Padding=new(24,23,24,16)};
         pageHost.Resize+=(_,_)=>LayoutLive();workspace.Controls.Add(sidebar,0,0);workspace.Controls.Add(pageHost,1,0);root.Controls.Add(workspace,0,1);
@@ -212,14 +212,14 @@ public sealed partial class MainForm
         if(finishRoundButton!=null)
         {
             finishRoundButton.Text=rounds.ActiveKey!=null?"本局结束 / 评价":"评价最近一局";
-            finishRoundButton.Enabled=rounds.ActiveKey!=null || archive.PendingCount>0 || archive.LatestEncounter()?.ReviewState=="skipped";
+            finishRoundButton.Enabled=rounds.ActiveKey!=null || archive.PendingCount>0 || archive.LatestEncounter() is {ReviewState:"skipped",Players.Count:>0};
         }
         if(page=="settings"){var key=Descendants(pageHost).OfType<Label>().FirstOrDefault(l=>l.Name=="settings-hotkey");if(key!=null)key.Text="全局评价快捷键   "+NativeHotkey.Display(config.Hotkey,config.Modifiers);}
         if(page=="live"&&shellTool!=null&&!shellTool.IsDisposed)
         {
             shellTool.Text=smoke?"●  内置 P2P 已连接":builtinP2P.Attached?"●  内置 P2P 已连接":gamePid>0?"●  内置 P2P 自动连接中":"●  等待游戏启动";
             shellTool.ForeColor=smoke||builtinP2P.Attached?UiTheme.Good:UiTheme.Warning;
-            shellConnection.Text=rounds.WaitingForDisconnect?"连接暂时中断 · 正在确认结束":rounds.ActiveKey!=null?$"本局 {DashboardPeers().Length} 位队友":snapshot.Ready?$"已检测到 {snapshot.Ids.Count(id=>id!=selfId)} 位队友":"等待联机";
+            shellConnection.Text=snapshot.PartyUncertain?"连接切换中 · 名单未确认":rounds.WaitingForDisconnect?"连接暂时中断 · 正在确认结束":rounds.ActiveKey!=null?$"本局 {DashboardPeers().Length} 位队友":snapshot.Ready?$"已检测到 {snapshot.Ids.Count(id=>id!=selfId)} 位队友":"等待联机";
             shellDocument.Text=config.Tencent.DocumentUrl.Length>0?$"{config.Tencent.ReadSheets.Count} 张读取表 · 已配置":"腾讯文档尚未配置";
         }
     }

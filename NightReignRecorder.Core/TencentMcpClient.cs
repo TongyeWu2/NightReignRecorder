@@ -133,7 +133,7 @@ public sealed class TencentMcpClient : IDisposable
     async Task Initialize(CancellationToken ct)
     {
         if (tools != null) return;
-        var init = await Rpc("initialize", new { protocolVersion = "2025-03-26", capabilities = new { }, clientInfo = new { name = "NightReignRecorder", version = "2.9.0" } }, ct);
+        var init = await Rpc("initialize", new { protocolVersion = "2025-03-26", capabilities = new { }, clientInfo = new { name = "NightReignRecorder", version = "2.9.1" } }, ct);
         string version = Text(init, "protocolVersion");
         if (version is not ("2025-03-26" or "2024-11-05" or "2025-06-18")) throw new InvalidDataException("腾讯 MCP 协议版本暂不受支持。");
         http.DefaultRequestHeaders.Add("MCP-Protocol-Version", version);

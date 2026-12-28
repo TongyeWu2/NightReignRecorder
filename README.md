@@ -10,7 +10,7 @@ Windows 11 x64 队友悬浮窗工具。再次遇到队友时查看历史评价�
 
 发布包自带 .NET 运行时，无需安装 Python、.NET SDK 或独立 SteamP2PInfo。需要本机已安装 Steam 和《艾尔登法环：黑夜君临》。
 
-1. 打开 [最新 Release](https://github.com/TongyeWu2/NightReignRecorder/releases/latest)，在 **Assets** 下载 **NightReignRecorder-V2.9.0-Windows-x64.zip**。以后下载对应新版 Windows x64 ZIP；GitHub 的 “Source code” 是源码，不能直接双击运行。
+1. 打开 [最新 Release](https://github.com/TongyeWu2/NightReignRecorder/releases/latest)，在 **Assets** 下载 **NightReignRecorder-V2.9.1-Windows-x64.zip**。以后下载对应新版 Windows x64 ZIP；GitHub 的 “Source code” 是源码，不能直接双击运行。
 2. **完整解压**到固定、有写入权限的目录，例如 `D:\Apps\NightReignRecorder\`。不要在压缩包内直接运行，也不要只取出一个 EXE。
 3. 解压后以下两个程序文件夹必须放在一起：
 
@@ -82,6 +82,7 @@ docs/
 - 对局结束后用非阻塞提醒邀请评价；全局反斜杠键 `\` 可手动提醒，支持修改快捷键和防抖。
 - 本机持久黑名单：按 SteamID64 过滤，支持链接、可解析自定义主页、搜索、备注和从当前队友添加。
 - 点击「跳过本局」后，本局全部队友均不计入本机一起游玩次数，不创建评价或上传任务；以前的记录保留，重启后仍生效。
+- CE 手动标记只有「绿玩 / 疑似ce / CE」三项，新局默认绿玩；同一玩家上一局的标记不会自动带入新局，重开同一已评价局时恢复该局已保存的标记。
 - 自动查询 Steam 公开页面中的黑夜君临时长；资料不公开时显示「私密资料」，公开页面评论入口关闭时显示「关闭评论区」。收到的「小丑」「欢乐有趣」奖励有正数时额外显示数量。
 
 成分和社区标签仅呈现文档里的记录，不是程序对玩家的判断。请勿据此骚扰、曝光或攻击玩家。
@@ -144,6 +145,10 @@ docs/
 
 ## 对局识别和数据来源
 
+**2.9.1 修复匹配更替后显示三人的问题：** 本机档案不再永久累加同一会话里出现过的所有玩家。当可靠连接名单出现新成员时，按当前队伍更新记录；仅少人断线、没有新人时保留原队友供终局评价。规则同时处理短重连别名和黑名单中的固定队朋友，避免被替换的匹配候选增加一起游玩次数。
+
+若 Steam 原始认证连接本身超过两人，界面显示「连接切换中 / 名单未确认」，暂不向归档和延迟组件提供未经确认的名单；旧连接结束、队伍重新明确后自动恢复。不会按 SteamID 排序随意截取两人。已保存的旧评价不会批量改写。
+
 Steam IPC 认证连接生命周期用于建立本机对局；游戏 AppID 为 2622380。**2.8.1 修复对局中误报结束：** `LeaveLobby` 只表示离开匹配大厅，不再清空仍处于认证状态的队友。Steam 官方也说明[游戏开始后可以离开大厅](https://partner.steamgames.com/doc/features/multiplayer/matchmaking?language=english)。
 
 全部队友连接消失后，需要连续可靠地确认 **45 秒**才提示评价。期间保留本局队友和评价入口；同一队伍短暂重连、认证会话键变化会合并到原局，关联保存在本机，避免重复计数。读取失败会重置断线计时；游戏进程退出或重启会结束原局。检测到不同队伍或手动标记新局时建立新对局。已确认结束后，下一局再次遇到相同玩家可正常记录。
@@ -194,7 +199,7 @@ JSON 使用临时文件和安全替换，保留 `.bak`。升级前退出工具�
 .\scripts\Build.ps1
 
 # 生成自带运行时的 Windows x64 ZIP 与 SHA-256 校验文件
-.\scripts\Publish-Release.ps1 -Version 2.9.0
+.\scripts\Publish-Release.ps1 -Version 2.9.1
 
 # 隔离 GUI 测试：示例数据，无真实腾讯写入
 .\scripts\Test-Gui.ps1

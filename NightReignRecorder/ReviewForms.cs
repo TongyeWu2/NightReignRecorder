@@ -63,6 +63,8 @@ internal sealed class ReviewForm : Form
         foreach(var p in encounter.Players)
         {
             var old=archive.History(p.SteamId,name:p.Name).Local;var profile=profiles?.GetValueOrDefault(p.SteamId);
+            var sameMatch=archive.Snapshot.Reviews.Where(r=>r.MatchId==encounter.Id && r.SteamId==p.SteamId && r.AuthorId==archive.AuthorId)
+                .OrderByDescending(r=>r.UpdatedUtc).FirstOrDefault();
             var resolved=PeerHoursPresentation.Resolve(profile,p.Hours);double? automatic=resolved.Value;
             var card=new SlatePanel{Size=new(785,270),Padding=new(15),Margin=new(0,0,0,13)};
             var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=5,BackColor=UiTheme.Surface,Padding=Padding.Empty,Margin=Padding.Empty};
@@ -75,9 +77,9 @@ internal sealed class ReviewForm : Form
             var rating=new TextBox{Dock=DockStyle.Bottom,PlaceholderText="一句话记住这位队友",MaxLength=300,Text=p.Build,Margin=new(0,0,14,5)};
             var rateBox=new Panel{Dock=DockStyle.Fill,BackColor=UiTheme.Surface,Margin=Padding.Empty};
             rateBox.Controls.Add(UiTheme.Label("本局评价",UiTheme.Small));rateBox.Controls.Add(rating);layout.Controls.Add(rateBox,0,1);
-            var ce=new ComboBox{Dock=DockStyle.Bottom,DropDownStyle=ComboBoxStyle.DropDownList,Margin=new(0,0,0,5)};
-            ce.Items.AddRange(["未标注","手动备注：未见异常","手动备注：疑似异常，待核实"]);ce.SelectedIndex=Math.Max(0,ce.Items.IndexOf(old?.CeNote??"未标注"));
-            var ceBox=new Panel{Dock=DockStyle.Fill,BackColor=UiTheme.Surface,Margin=Padding.Empty};ceBox.Controls.Add(UiTheme.Label("CE 手动备注",UiTheme.Small));ceBox.Controls.Add(ce);layout.Controls.Add(ceBox,1,1);
+            var ce=new ComboBox{Dock=DockStyle.Bottom,DropDownStyle=ComboBoxStyle.DropDownList,Margin=new(0,0,0,5),Name="ce-choice",Tag=p.SteamId};
+            ce.Items.AddRange(CeAssessment.Options);ce.SelectedItem=CeAssessment.EditorValue(sameMatch?.CeNote);
+            var ceBox=new Panel{Dock=DockStyle.Fill,BackColor=UiTheme.Surface,Margin=Padding.Empty};ceBox.Controls.Add(UiTheme.Label("CE 标记",UiTheme.Small));ceBox.Controls.Add(ce);layout.Controls.Add(ceBox,1,1);
             var choices=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=false,WrapContents=false,Margin=Padding.Empty,BackColor=UiTheme.Surface};
             foreach(var value in new[]{"配合很好","表现不错","一般","配合欠佳"}){string selected=value;var choice=UiTheme.Button(value,()=>rating.Text=selected,quiet:true);choice.Font=UiTheme.Caption;choice.Height=25;choice.Margin=new(0,0,5,0);choices.Controls.Add(choice);}
             layout.Controls.Add(choices,0,2);layout.SetColumnSpan(choices,2);
@@ -108,8 +110,8 @@ internal sealed class ReviewForm : Form
         };
         void Save()
         {
-            if(editors.All(e=>e.Rating.Text.Trim()==""&&e.Comment.Text.Trim()==""&&e.Ce.SelectedIndex==0))
-            {MessageBox.Show(this,"请至少为一位队友填写评价或备注。时长可以留空。","本局评价");return;}
+            if(editors.Any(e=>!CeAssessment.IsOption(e.Ce.SelectedItem as string)))
+            {MessageBox.Show(this,"请为每位队友选择 CE 标记。","本局评价");return;}
             Reviews=editors.Select(e=>new ReviewEvent(Guid.NewGuid().ToString("N"),encounter.Id,e.Player.SteamId,e.Player.Name,
                 e.Rating.Text.Trim().Length==0?"未评价":e.Rating.Text.Trim(),e.Comment.Text.Trim(),"",(string)e.Ce.SelectedItem!,
                 e.Manual.Checked?(e.Hours.Value==0?null:(double)e.Hours.Value):e.CurrentHours,archive.AuthorId,author,DateTime.UtcNow)).ToArray();

@@ -25,8 +25,9 @@ public sealed partial class MainForm
     string ArchiveKey(SessionSnapshot s) => archive.SessionKey(s.Key);
     Encounter? FinishOrFindReview()
     {
+        if (snapshot.PartyUncertain && rounds.ActiveKey != null) { Notify("连接切换中，当前队伍尚未确认；请稍后评价，历史对局仍可补评。"); return null; }
         var encounter = rounds.FinishNow(DateTime.UtcNow) ?? archive.NextPending();
-        return encounter ?? (archive.LatestEncounter() is { ReviewState: "skipped" } recent ? recent : null);
+        return encounter ?? (archive.LatestEncounter() is { ReviewState: "skipped", Players.Count: > 0 } recent ? recent : null);
     }
     string DisplayName(string id) => names.GetValueOrDefault(id) ?? profiles.CachedName(id) ?? "玩家 " + id;
     string SecretFile => smoke ? Path.Combine(data, "tencent-credentials.bin") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NightReignRecorder",
@@ -110,6 +111,7 @@ public sealed partial class MainForm
             var metrics = EffectiveTelemetry(id); return new EncounterPlayer(id, DisplayName(id), metrics?.PingMs, metrics?.Hours);
         }).ToArray();
         var historySnapshot = s with { Key = ArchiveKey(s), Ready = s.Ready && s.Ids.Length <= 2 };
+        archive.ExcludeActivePlayers(rounds.ActiveKey,blacklist.Entries.Keys);
         if (!archiveRecovered && (historySnapshot.Ready || !gameRunning))
         { archive.RecoverInterrupted(historySnapshot.Key, now); archiveRecovered = true; }
         var ended = rounds.Observe(historySnapshot, gameRunning, eligible, now);
@@ -119,7 +121,7 @@ public sealed partial class MainForm
         if (gameRunning && !telemetryBusy && now - lastTelemetry > TimeSpan.FromSeconds(5) && ids.Length > 0 && !smoke) _ = RefreshTelemetry(ids);
         var peers = DashboardPeers();
         if (ids.Length > 0 && !smoke && !publicReading) _ = RefreshPublicProfiles(ids);
-        overlay.UpdatePeers(peers, rounds.WaitingForDisconnect ? "连接暂时中断 · 保留本局队友" : rounds.ActiveKey != null || ids.Length > 0 ? "进行中对局" : "最近一局 · 等待评价", archive.PendingCount);
+        overlay.UpdatePeers(peers, s.PartyUncertain ? "连接切换中 · 保留上次确认名单" : rounds.WaitingForDisconnect ? "连接暂时中断 · 保留本局队友" : rounds.ActiveKey != null || ids.Length > 0 ? "进行中对局" : "最近一局 · 等待评价", archive.PendingCount);
         bool visible = overlayPreview || config.OverlayEnabled && gameRunning && OverlayForm.GameIsForeground(gamePid) && peers.Length > 0;
         if (visible && !overlay.Visible) overlay.Show(); else if (!visible && overlay.Visible) overlay.Hide();
         if (!smoke) PromptNextReview();
@@ -129,7 +131,7 @@ public sealed partial class MainForm
     void WriteRoundEvidence(bool gameRunning)
     {
         if (smoke) return;
-        var evidence = $"game={snapshot.GameIdentity} running={gameRunning} ready={snapshot.Ready} peers={snapshot.Ids.Length} source={snapshot.Key} round={rounds.ActiveKey} confirming={rounds.WaitingForDisconnect} pending={archive.PendingCount}";
+        var evidence = $"game={snapshot.GameIdentity} running={gameRunning} ready={snapshot.Ready} peers={snapshot.Ids.Length} uncertain={snapshot.PartyUncertain} candidates={snapshot.CandidateCount} source={snapshot.Key} round={rounds.ActiveKey} confirming={rounds.WaitingForDisconnect} pending={archive.PendingCount}";
         if (evidence == lastRoundEvidence) return;
         lastRoundEvidence = evidence;
         try
@@ -173,6 +175,7 @@ public sealed partial class MainForm
     void FinishAndReview()
     {
         var e = FinishOrFindReview();
+        if (e == null && snapshot.PartyUncertain) return;
         if (e == null) { Notify("没有可评价的对局。进入联机后会自动建立本机对局档案。"); return; }
         EditReview(e);
     }
@@ -184,6 +187,7 @@ public sealed partial class MainForm
     ReviewForm? activeReview;
     void EditReview(Encounter encounter)
     {
+        if (encounter.Players.Count == 0) { Notify("本局没有可评价的队友，全部队友已被本地过滤。"); return; }
         if (applyingUpdate) return;
         if (reviewing) { if (!smoke) activeReview?.RequestUserForeground(); return; } reviewing = true;
         try

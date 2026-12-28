@@ -145,6 +145,7 @@ public sealed partial class MainForm : Form
         if (applyingUpdate) return Task.CompletedTask;
         if (refresh) Poll();
         var encounter = FinishOrFindReview();
+        if (encounter == null && snapshot.PartyUncertain) return Task.CompletedTask;
         if (encounter == null) Notify("当前没有可评价的队友；联机结束后会主动提醒。");
         else ShowReviewPrompt(encounter);
         return Task.CompletedTask;

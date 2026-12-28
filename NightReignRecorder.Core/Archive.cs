@@ -16,6 +16,7 @@ public sealed class Encounter
     public string EndReason { get; set; } = "";
     public string ReviewState { get; set; } = "active";
     public List<EncounterPlayer> Players { get; set; } = [];
+    public List<string> PartyIds { get; set; } = [];
 }
 public sealed class ArchiveData
 {
@@ -83,16 +84,30 @@ public sealed partial class ArchiveStore
             { DocumentNotes = matched.Entries, NameMatchedSheets = matched.NameMatchedSheets, DocumentGameCount = documentGames };
         }
     }
-    public Encounter Observe(string key, IEnumerable<EncounterPlayer> players, DateTime now)
+    public Encounter Observe(string key, IEnumerable<EncounterPlayer> players, DateTime now, IEnumerable<string>? currentPeerIds = null)
     {
-        var input = players.Where(p => SteamIds.Valid(p.SteamId)).DistinctBy(p => p.SteamId).Take(2).ToArray();
-        if (key == "" || input.Length == 0) throw new ArgumentException("没有可归档的队友。");
+        var input = players.Where(p => SteamIds.Valid(p.SteamId)).DistinctBy(p => p.SteamId).ToArray();
+        var connected = (currentPeerIds ?? input.Select(p => p.SteamId)).Where(SteamIds.Valid).Distinct().ToArray();
         var existing = Find(key);
-        if (existing != null && (existing.ReviewState != "active" || input.All(p => existing.Players.Any(old => old.SteamId == p.SteamId && old == p)))) return existing;
+        if (key == "" || connected.Length == 0 || input.Length == 0 && existing == null) throw new ArgumentException("没有可归档的队友。");
+        if (connected.Length > 2 || input.Length > 2 || input.Any(p => !connected.Contains(p.SteamId))) throw new ArgumentException("当前队伍名单尚未确认，未写入档案。");
+        var known = existing?.PartyIds.Count > 0 ? existing.PartyIds : existing?.Players.Select(p => p.SteamId).ToList() ?? [];
+        bool replacement = known.Count > 2 || existing?.Players.Count > 2 || connected.Any(id => !known.Contains(id));
+        bool newlyFiltered = existing?.Players.Any(p => connected.Contains(p.SteamId) && !input.Any(n => n.SteamId == p.SteamId)) == true;
+        if (existing != null && (existing.ReviewState != "active" || !replacement && !newlyFiltered && existing.PartyIds.Count > 0 && input.All(p => existing.Players.Any(old => old == p)))) return existing;
         Change(s =>
         {
             var encounter = s.Encounters.FirstOrDefault(e => e.Key == key);
             if (encounter == null) { encounter = new() { Key = key, StartedUtc = now }; s.Encounters.Add(encounter); }
+            if (replacement)
+            {
+                // A failed match can keep the same auth session (or its reconnect alias).
+                // A newly observed player defines the new current roster, not a union
+                // of everybody who briefly appeared while matching.
+                encounter.Players = input.ToList(); encounter.PartyIds = connected.ToList(); return;
+            }
+            if (encounter.PartyIds.Count == 0) encounter.PartyIds = known.ToList();
+            encounter.Players.RemoveAll(p => connected.Contains(p.SteamId) && !input.Any(n => n.SteamId == p.SteamId));
             foreach (var p in input)
             {
                 var index = encounter.Players.FindIndex(old => old.SteamId == p.SteamId);
@@ -104,14 +119,21 @@ public sealed partial class ArchiveStore
     public Encounter? Finish(string key, DateTime now, string reason)
     {
         var old = Find(key); if (old == null || old.ReviewState != "active") return null;
-        Change(s => { var e = s.Encounters.Single(e => e.Key == key); e.EndedUtc = now; e.EndReason = reason; e.ReviewState = "pending"; });
-        return Find(key);
+        Change(s => { var e = s.Encounters.Single(e => e.Key == key); e.EndedUtc = now; e.EndReason = reason; e.ReviewState = e.Players.Count > 0 ? "pending" : "skipped"; });
+        return old.Players.Count > 0 ? Find(key) : null;
+    }
+    public void ExcludeActivePlayers(string? key, IEnumerable<string> excludedIds)
+    {
+        if (key == null) return;
+        var excluded=excludedIds.ToHashSet(StringComparer.Ordinal);var current=Find(key);
+        if(current?.ReviewState!="active" || !current.Players.Any(p=>excluded.Contains(p.SteamId)))return;
+        Change(s=>s.Encounters.Single(e=>e.Key==key).Players.RemoveAll(p=>excluded.Contains(p.SteamId)));
     }
     public int RecoverInterrupted(string currentKey, DateTime now)
     {
         lock (gate) if (!state.Encounters.Any(e => e.ReviewState == "active" && e.Key != currentKey)) return 0;
         int count = 0;
-        Change(s => { foreach (var e in s.Encounters.Where(e => e.ReviewState == "active" && e.Key != currentKey)) { e.ReviewState = "pending"; e.EndedUtc = now; e.EndReason = "上次程序退出前的对局，请确认后评价"; count++; } });
+        Change(s => { foreach (var e in s.Encounters.Where(e => e.ReviewState == "active" && e.Key != currentKey)) { e.ReviewState = e.Players.Count > 0 ? "pending" : "skipped"; e.EndedUtc = now; e.EndReason = "上次程序退出前的对局，请确认后评价"; if(e.Players.Count>0)count++; } });
         return count;
     }
     public void Skip(string id) => Change(s => s.Encounters.Single(e => e.Id == id).ReviewState = "skipped");
@@ -228,7 +250,6 @@ public sealed class RoundMonitor
     string? active;
     DateTime? missingSince;
     DateTime? lastSeen;
-    readonly HashSet<string> seenPeers = [];
     string gameIdentity = "";
     public TimeSpan DisconnectGrace { get; set; } = TimeSpan.FromSeconds(45);
     public string? ActiveKey => active;
@@ -240,7 +261,7 @@ public sealed class RoundMonitor
         void Finish(string reason)
         {
             if (active != null && archive.Finish(active, now, reason) is { } e) finished.Add(e);
-            active = null; missingSince = null; lastSeen = null; seenPeers.Clear();
+            active = null; missingSince = null; lastSeen = null;
         }
         if (!gameRunning) { Finish("游戏已退出"); gameIdentity = ""; return finished; }
         if (snapshot.GameIdentity != "")
@@ -248,7 +269,7 @@ public sealed class RoundMonitor
             if (gameIdentity != "" && gameIdentity != snapshot.GameIdentity) Finish("游戏进程已重新启动");
             gameIdentity = snapshot.GameIdentity;
         }
-        if (!snapshot.Ready) { missingSince = null; return finished; } // Unknown time must not count as confirmed absence.
+        if (!snapshot.Ready || snapshot.Ids.Length > 2) { missingSince = null; return finished; } // Unknown time must not count as confirmed absence.
         var eligible = players.ToArray();
         bool connected = snapshot.Key != "" && snapshot.Ids.Length > 0;
         if (active != null && connected && snapshot.Key != active)
@@ -257,9 +278,10 @@ public sealed class RoundMonitor
             // Coalesce the same party while the previous round is still open. An
             // explicit manual round marker always starts another round.
             var previous = archive.Find(active)!;
+            var previousParty = previous.PartyIds.Count > 0 ? previous.PartyIds : previous.Players.Select(p=>p.SteamId).ToList();
             bool sameParty = !snapshot.Key.Contains('|') && lastSeen.HasValue && now - lastSeen.Value <= DisconnectGrace
-                && snapshot.Ids.Any(seenPeers.Contains)
-                && previous.Players.Select(p => p.SteamId).Concat(eligible.Select(p => p.SteamId)).Distinct().Count() <= 2;
+                && snapshot.Ids.Any(previousParty.Contains)
+                && previousParty.Concat(snapshot.Ids).Distinct().Count() <= 2;
             if (sameParty)
             {
                 archive.AliasSession(snapshot.Key, active);
@@ -269,15 +291,14 @@ public sealed class RoundMonitor
         }
         if (connected)
         {
-            if (eligible.Length > 0)
+            if (eligible.Length > 0 || active != null)
             {
-                var encounter = archive.Observe(snapshot.Key, eligible, now);
+                var encounter = archive.Observe(snapshot.Key, eligible, now, snapshot.Ids);
                 active = encounter.ReviewState == "active" ? snapshot.Key : null;
             }
             if (active != null)
             {
                 lastSeen = now;
-                foreach (var id in snapshot.Ids) seenPeers.Add(id);
             }
             missingSince = null;
         }
@@ -290,6 +311,6 @@ public sealed class RoundMonitor
     }
     public Encounter? FinishNow(DateTime now)
     {
-        var result = active == null ? null : archive.Finish(active, now, "手动结束本局"); active = null; missingSince = null; lastSeen = null; seenPeers.Clear(); return result;
+        var result = active == null ? null : archive.Finish(active, now, "手动结束本局"); active = null; missingSince = null; lastSeen = null; return result;
     }
 }
